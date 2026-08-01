@@ -11,13 +11,21 @@ import (
 
 	"github.com/clerk/clerk-sdk-go/v2"
 
+	"coach-backend/internal/admin"
 	"coach-backend/internal/auth"
+	"coach-backend/internal/coach"
+	"coach-backend/internal/coachee"
+	"coach-backend/internal/interest"
+	"coach-backend/internal/jobs"
+	"coach-backend/internal/media"
+	"coach-backend/internal/messaging"
 	"coach-backend/internal/platform/config"
 	"coach-backend/internal/platform/db"
 	"coach-backend/internal/platform/featureflag"
 	"coach-backend/internal/platform/httpserver"
 	"coach-backend/internal/platform/logger"
 	"coach-backend/internal/platform/storage"
+	"coach-backend/internal/review"
 )
 
 func main() {
@@ -51,7 +59,7 @@ func run() error {
 	flags := featureflag.New(cfg.ConfigCatSDKKey)
 	defer flags.Close()
 
-	_ = storage.New(storage.Config{
+	storageClient := storage.New(storage.Config{
 		Endpoint:        cfg.S3Endpoint,
 		Region:          cfg.S3Region,
 		Bucket:          cfg.S3Bucket,
@@ -63,11 +71,21 @@ func run() error {
 
 	clerk.SetKey(cfg.ClerkSecretKey)
 	authRepo := auth.NewRepository(pool)
-	authHandler := auth.NewHandler(authRepo)
 
-	// Domain packages register their routes here as they land, e.g.:
-	//   coach.NewHandler(coachRepo, authRepo)
-	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins}, authHandler)
+	responsivenessJob := jobs.NewResponsivenessJob(pool)
+	scheduler := jobs.NewScheduler(responsivenessJob)
+	scheduler.Start()
+
+	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins},
+		auth.NewHandler(authRepo),
+		coach.NewHandler(coach.NewRepository(pool), authRepo, coach.WithFeatureFlags(flags)),
+		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
+		media.NewHandler(storageClient, authRepo),
+		interest.NewHandler(interest.NewRepository(pool), authRepo),
+		review.NewHandler(review.NewRepository(pool), authRepo),
+		messaging.NewHandler(messaging.NewRepository(pool), authRepo),
+		admin.NewHandler(pool, cfg.AdminAPIKey),
+	)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
@@ -87,5 +105,7 @@ func run() error {
 
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
-	return srv.Shutdown(shutdownCtx)
+	err = srv.Shutdown(shutdownCtx)
+	scheduler.Stop() // must run before the deferred pool.Close() above
+	return err
 }
