@@ -1,0 +1,267 @@
+-- Coach discovery + coach's own profile (internal/coach). See guide §3, §5.1-5.2.
+--
+-- Every "core" query below returns the same computed-field shape:
+--   is_new            := coach_profiles.created_at > now() - 30 days
+--   interested_count  := LEFT JOIN to a pre-aggregated one-row-per-coach
+--                        derived table over interests, COALESCE'd to 0.
+--   responsive_tier   := LEFT JOIN responsiveness_stats, COALESCE'd to
+--                        'STANDARD' when the batch job hasn't written a row
+--                        yet (see guide §9 — that job doesn't exist until a
+--                        later PR)
+-- All of them also gate on "minimally complete" (delivery_mode IS NOT NULL
+-- AND price_per_session IS NOT NULL) so an in-progress onboarding profile
+-- never surfaces through any discovery endpoint.
+--
+-- rating/ratingCount are deliberately NOT computed here. sqlc's built-in
+-- (non-database) nullability analyzer never marks an AVG()-derived output
+-- column as nullable — tried as a correlated scalar subquery, a LEFT JOIN to
+-- a derived table, and a CASE/NULL-forcing expression, all three came back
+-- as a plain non-pointer float64. Since a `float64` can't hold SQL NULL,
+-- that would panic on Scan for the very common case of a coach with zero
+-- reviews, and would silently violate the "rating: null means no reviews,
+-- never coalesce to 0" rule from guide §3 even if it didn't panic. Instead,
+-- raw (coach_user_id, rating) rows come back via ListReviewRatingsByCoachIDs
+-- below — same batch-by-ANY($1) shape as the other child collections — and
+-- Repository computes avg/count in Go, where nil-vs-zero is an explicit,
+-- testable decision instead of an sqlc inference guess.
+
+-- name: GetCategories :many
+SELECT id, name FROM categories ORDER BY name;
+
+-- name: ListCoaches :many
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM coach_profiles cp
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND (sqlc.narg('category_id')::text IS NULL OR EXISTS (
+        SELECT 1 FROM coach_categories cc
+        WHERE cc.coach_user_id = cp.user_id AND cc.category_id = sqlc.narg('category_id')
+      ))
+ORDER BY cp.created_at DESC
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountCoaches :one
+SELECT COUNT(*) FROM coach_profiles cp
+WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND (sqlc.narg('category_id')::text IS NULL OR EXISTS (
+        SELECT 1 FROM coach_categories cc
+        WHERE cc.coach_user_id = cp.user_id AND cc.category_id = sqlc.narg('category_id')
+      ));
+
+-- name: ListFeaturedCoaches :many
+-- Curated list, no pagination per spec — capped to a sane ceiling so an
+-- unbounded editorial list can't blow up the response.
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM coach_profiles cp
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE cp.is_featured = true
+  AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+ORDER BY cp.created_at DESC
+LIMIT 20;
+
+-- name: ListCoachesForRanking :many
+-- No LIMIT/OFFSET here on purpose: CoachRankingScorer.Score() runs in Go over
+-- the full eligible set (photoGallery/packages/certifications/sessionDays
+-- aren't scoreable in SQL), then the handler sorts and paginates in memory.
+-- Fine at this scale (~1000 users, guide intro) — see internal/coach/scorer.go.
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM coach_profiles cp
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND (sqlc.narg('category_id')::text IS NULL OR EXISTS (
+        SELECT 1 FROM coach_categories cc
+        WHERE cc.coach_user_id = cp.user_id AND cc.category_id = sqlc.narg('category_id')
+      ));
+
+-- name: GetCoachByID :one
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM coach_profiles cp
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE cp.user_id = $1
+  AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL;
+
+-- name: SearchCoaches :many
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM coach_profiles cp
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND (
+    cp.name ILIKE '%' || sqlc.arg('query')::text || '%'
+    OR cp.subcategory ILIKE '%' || sqlc.arg('query')::text || '%'
+    OR EXISTS (
+      SELECT 1 FROM coach_categories cc
+      JOIN categories cat ON cat.id = cc.category_id
+      WHERE cc.coach_user_id = cp.user_id AND cat.name ILIKE '%' || sqlc.arg('query')::text || '%'
+    )
+  )
+ORDER BY cp.created_at DESC
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountSearchCoaches :one
+SELECT COUNT(*) FROM coach_profiles cp
+WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND (
+    cp.name ILIKE '%' || sqlc.arg('query')::text || '%'
+    OR cp.subcategory ILIKE '%' || sqlc.arg('query')::text || '%'
+    OR EXISTS (
+      SELECT 1 FROM coach_categories cc
+      JOIN categories cat ON cat.id = cc.category_id
+      WHERE cc.coach_user_id = cp.user_id AND cat.name ILIKE '%' || sqlc.arg('query')::text || '%'
+    )
+  );
+
+-- Child-collection batch fetches, keyed by coach_user_id = ANY(...). Used both
+-- for list endpoints (many coach ids at once, N+1-avoiding) and single-coach
+-- lookups (a one-element slice) — same query either way.
+
+-- name: ListMediaByCoachIDs :many
+SELECT coach_user_id, media_ref, position FROM coaches_media
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[])
+ORDER BY coach_user_id, position;
+
+-- name: ListCertificationsByCoachIDs :many
+SELECT id, coach_user_id, name, issuer, proof_ref FROM certifications
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[])
+ORDER BY coach_user_id;
+
+-- name: ListSessionPackagesByCoachIDs :many
+SELECT id, coach_user_id, name, hourly_price, monthly_price, note FROM session_packages
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[])
+ORDER BY coach_user_id;
+
+-- name: ListSessionDaysByCoachIDs :many
+SELECT coach_user_id, day_of_week FROM session_days
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[])
+ORDER BY coach_user_id, day_of_week;
+
+-- name: ListCategoryIDsByCoachIDs :many
+SELECT coach_user_id, category_id FROM coach_categories
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[])
+ORDER BY coach_user_id;
+
+-- name: ListReviewRatingsByCoachIDs :many
+-- Raw per-review ratings (rating is a real NOT NULL column, no aggregate) —
+-- Repository averages these in Go per coach_user_id and reports rating=nil
+-- when a coach has zero rows. See the file-level comment for why this isn't
+-- an AVG() query.
+SELECT coach_user_id, rating FROM reviews
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[]);
+
+-- Coach's own editable profile (GET/PUT /me/coach-profile). No completeness
+-- gate here — this is "my profile", not "look up a discoverable coach".
+
+-- name: GetCoachProfileByUserID :one
+SELECT user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_session,
+       experience_years, location, availability_set, audience_types, batch_types,
+       verification_status, created_at, updated_at
+FROM coach_profiles WHERE user_id = $1;
+
+-- name: UpsertCoachProfile :one
+-- Deliberately does NOT touch subcategory/delivery_mode/location: the
+-- CoachProfile client DTO (guide §3) has no fields for them, so this upsert
+-- neither sets them on insert (they stay NULL/default) nor clobbers them on
+-- update (they're simply absent from the SET list). See internal/coach
+-- package doc comment for the full explanation of this gap.
+INSERT INTO coach_profiles (
+    user_id, name, photo_ref, bio, price_per_session, experience_years,
+    availability_set, audience_types, batch_types
+) VALUES (
+    $1, $2, $3, $4, $5, $6, $7, $8, $9
+)
+ON CONFLICT (user_id) DO UPDATE SET
+    name              = EXCLUDED.name,
+    photo_ref         = EXCLUDED.photo_ref,
+    bio               = EXCLUDED.bio,
+    price_per_session = EXCLUDED.price_per_session,
+    experience_years  = EXCLUDED.experience_years,
+    availability_set  = EXCLUDED.availability_set,
+    audience_types    = EXCLUDED.audience_types,
+    batch_types       = EXCLUDED.batch_types,
+    updated_at        = now()
+RETURNING user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_session,
+          experience_years, location, availability_set, audience_types, batch_types,
+          verification_status, created_at, updated_at;
+
+-- Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
+-- conventions) — delete then reinsert inside one transaction rather than
+-- diffing. All run via Repository.UpsertCoachProfile.
+
+-- name: DeleteCoachCategories :exec
+DELETE FROM coach_categories WHERE coach_user_id = $1;
+
+-- name: InsertCoachCategory :exec
+INSERT INTO coach_categories (coach_user_id, category_id) VALUES ($1, $2);
+
+-- name: DeleteCoachMedia :exec
+DELETE FROM coaches_media WHERE coach_user_id = $1;
+
+-- name: InsertCoachMedia :exec
+INSERT INTO coaches_media (coach_user_id, media_ref, position) VALUES ($1, $2, $3);
+
+-- name: DeleteCertifications :exec
+DELETE FROM certifications WHERE coach_user_id = $1;
+
+-- name: InsertCertification :exec
+INSERT INTO certifications (coach_user_id, name, issuer, proof_ref) VALUES ($1, $2, $3, $4);
+
+-- name: DeleteSessionPackages :exec
+DELETE FROM session_packages WHERE coach_user_id = $1;
+
+-- name: InsertSessionPackage :exec
+INSERT INTO session_packages (coach_user_id, name, hourly_price, monthly_price, note) VALUES ($1, $2, $3, $4, $5);
+
+-- name: DeleteSessionDays :exec
+DELETE FROM session_days WHERE coach_user_id = $1;
+
+-- name: InsertSessionDay :exec
+INSERT INTO session_days (coach_user_id, day_of_week) VALUES ($1, $2);

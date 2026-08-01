@@ -12,8 +12,83 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	CountCoaches(ctx context.Context, categoryID *string) (int64, error)
+	CountSearchCoaches(ctx context.Context, query string) (int64, error)
+	DeleteCertifications(ctx context.Context, coachUserID uuid.UUID) error
+	// Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
+	// conventions) — delete then reinsert inside one transaction rather than
+	// diffing. All run via Repository.UpsertCoachProfile.
+	DeleteCoachCategories(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteSessionDays(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteSessionPackages(ctx context.Context, coachUserID uuid.UUID) error
+	// Coach discovery + coach's own profile (internal/coach). See guide §3, §5.1-5.2.
+	//
+	// Every "core" query below returns the same computed-field shape:
+	//   is_new            := coach_profiles.created_at > now() - 30 days
+	//   interested_count  := LEFT JOIN to a pre-aggregated one-row-per-coach
+	//                        derived table over interests, COALESCE'd to 0.
+	//   responsive_tier   := LEFT JOIN responsiveness_stats, COALESCE'd to
+	//                        'STANDARD' when the batch job hasn't written a row
+	//                        yet (see guide §9 — that job doesn't exist until a
+	//                        later PR)
+	// All of them also gate on "minimally complete" (delivery_mode IS NOT NULL
+	// AND price_per_session IS NOT NULL) so an in-progress onboarding profile
+	// never surfaces through any discovery endpoint.
+	//
+	// rating/ratingCount are deliberately NOT computed here. sqlc's built-in
+	// (non-database) nullability analyzer never marks an AVG()-derived output
+	// column as nullable — tried as a correlated scalar subquery, a LEFT JOIN to
+	// a derived table, and a CASE/NULL-forcing expression, all three came back
+	// as a plain non-pointer float64. Since a `float64` can't hold SQL NULL,
+	// that would panic on Scan for the very common case of a coach with zero
+	// reviews, and would silently violate the "rating: null means no reviews,
+	// never coalesce to 0" rule from guide §3 even if it didn't panic. Instead,
+	// raw (coach_user_id, rating) rows come back via ListReviewRatingsByCoachIDs
+	// below — same batch-by-ANY($1) shape as the other child collections — and
+	// Repository computes avg/count in Go, where nil-vs-zero is an explicit,
+	// testable decision instead of an sqlc inference guess.
+	GetCategories(ctx context.Context) ([]Category, error)
+	GetCoachByID(ctx context.Context, userID uuid.UUID) (GetCoachByIDRow, error)
+	// Coach's own editable profile (GET/PUT /me/coach-profile). No completeness
+	// gate here — this is "my profile", not "look up a discoverable coach".
+	GetCoachProfileByUserID(ctx context.Context, userID uuid.UUID) (GetCoachProfileByUserIDRow, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
+	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
+	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
+	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
+	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
+	ListCategoryIDsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CoachCategory, error)
+	ListCertificationsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]Certification, error)
+	ListCoaches(ctx context.Context, arg ListCoachesParams) ([]ListCoachesRow, error)
+	// No LIMIT/OFFSET here on purpose: CoachRankingScorer.Score() runs in Go over
+	// the full eligible set (photoGallery/packages/certifications/sessionDays
+	// aren't scoreable in SQL), then the handler sorts and paginates in memory.
+	// Fine at this scale (~1000 users, guide intro) — see internal/coach/scorer.go.
+	ListCoachesForRanking(ctx context.Context, categoryID *string) ([]ListCoachesForRankingRow, error)
+	// Curated list, no pagination per spec — capped to a sane ceiling so an
+	// unbounded editorial list can't blow up the response.
+	ListFeaturedCoaches(ctx context.Context) ([]ListFeaturedCoachesRow, error)
+	// Child-collection batch fetches, keyed by coach_user_id = ANY(...). Used both
+	// for list endpoints (many coach ids at once, N+1-avoiding) and single-coach
+	// lookups (a one-element slice) — same query either way.
+	ListMediaByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListMediaByCoachIDsRow, error)
+	// Raw per-review ratings (rating is a real NOT NULL column, no aggregate) —
+	// Repository averages these in Go per coach_user_id and reports rating=nil
+	// when a coach has zero rows. See the file-level comment for why this isn't
+	// an AVG() query.
+	ListReviewRatingsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListReviewRatingsByCoachIDsRow, error)
+	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
+	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
+	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
+	// Deliberately does NOT touch subcategory/delivery_mode/location: the
+	// CoachProfile client DTO (guide §3) has no fields for them, so this upsert
+	// neither sets them on insert (they stay NULL/default) nor clobbers them on
+	// update (they're simply absent from the SET list). See internal/coach
+	// package doc comment for the full explanation of this gap.
+	UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error)
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
 
