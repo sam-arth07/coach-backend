@@ -1,0 +1,154 @@
+# coach-backend
+
+Go backend for the [Coach](../Coach) app. Implements every endpoint specified in
+[`backend-implementation-guide.md`](../Coach/docs/backend-implementation-guide.md) — see
+[CLAUDE.md](CLAUDE.md) for the architecture and design rationale.
+
+Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free-tier.
+
+## Stack
+
+- **Go** + [chi](https://github.com/go-chi/chi) router
+- **Postgres** via [sqlc](https://sqlc.dev) (typed SQL) + `pgx/v5`, migrations via
+  [golang-migrate](https://github.com/golang-migrate/migrate)
+- **Clerk** for auth (phone OTP, session JWTs) — this backend never touches SMS/OTP/JWT itself
+- **S3-compatible object storage** (LocalStack locally, Cloudflare R2 or AWS S3 hosted) for
+  media, via presigned uploads
+- **Sentry** (error tracking) and **ConfigCat** (feature flags) — both optional, no-op if
+  unconfigured
+
+## Prerequisites
+
+- [Go 1.23+](https://go.dev/dl/)
+- [Docker Desktop](https://www.docker.com/products/docker-desktop/) (for local Postgres)
+- `sqlc` and `migrate` CLIs:
+  ```
+  go install github.com/sqlc-dev/sqlc/cmd/sqlc@latest
+  go install -tags 'postgres' github.com/golang-migrate/migrate/v4/cmd/migrate@latest
+  ```
+  (or grab prebuilt binaries from their GitHub releases if `go install` is slow/unavailable)
+- A [Clerk](https://clerk.com) application (free tier) — you need its **secret key**
+
+## Offline / local setup
+
+```
+git clone <this-repo>
+cd coach-backend
+cp .env.example .env
+```
+
+Edit `.env`:
+- `CLERK_SECRET_KEY` — required, from your Clerk dashboard → API Keys
+- Everything else has a working local default (LocalStack, local Postgres) or is safely blank
+  (Sentry/ConfigCat no-op when unset)
+
+Bring up Postgres and apply migrations:
+
+```
+docker compose up -d postgres
+migrate -path db/migrations -database "$DATABASE_URL" up
+```
+
+(`DATABASE_URL` in `.env` points at `localhost:5433` — deliberately not 5432, in case you have
+another local Postgres already using the default port.)
+
+Run the API:
+
+```
+go run ./cmd/api
+```
+
+Health check: `curl http://localhost:8080/healthz` → `{"status":"ok"}`
+
+### Fully offline media testing (optional)
+
+By default `.env` points `S3_ENDPOINT` at `localhost:4566`, which is nothing until you start
+LocalStack:
+
+```
+docker compose --profile storage up -d localstack
+```
+
+If you'd rather not run LocalStack locally, point `S3_ENDPOINT` at your hosted LocalStack
+instance instead (app.localstack.cloud) — same client code, just a different endpoint.
+
+### Running tests
+
+```
+go test ./...
+```
+
+## Hosted setup (preprod / prod)
+
+Two environments, each with its own Neon DB branch and Render service, tracking different git
+branches. Nothing here costs money at this scale.
+
+### 1. Database — Neon
+
+1. Create a free [Neon](https://neon.tech) project.
+2. Create two branches: `prod` (or use the default `main` branch) and `preprod` — Neon
+   branching gives each its own isolated Postgres for free.
+3. Grab each branch's connection string — that's your `DATABASE_URL` per environment.
+4. Apply migrations to each: `migrate -path db/migrations -database "<neon-connection-string>" up`
+
+### 2. Object storage — Cloudflare R2 (or AWS S3)
+
+1. Create an R2 bucket (free tier: 10GB storage, no egress fee).
+2. Create an API token with R2 read/write access → gives you `S3_ACCESS_KEY_ID` /
+   `S3_SECRET_ACCESS_KEY`.
+3. `S3_ENDPOINT` is your R2 account's S3-compatible endpoint
+   (`https://<account-id>.r2.cloudflarestorage.com`), `S3_FORCE_PATH_STYLE=false`.
+4. If you put a public bucket/custom domain or CDN in front of it, set `S3_PUBLIC_BASE_URL` so
+   media refs resolve to direct URLs instead of presigned GETs.
+
+### 3. Compute — Render
+
+1. Push this repo to GitHub.
+2. In Render, "New +" → "Blueprint" → point at this repo. `render.yaml` at the repo root
+   defines two free web services: `coach-api-prod` (tracks `main`) and `coach-api-preprod`
+   (tracks a `preprod` branch you create off `main`).
+3. For **each** service, fill in the env vars marked `sync: false` in `render.yaml` via the
+   Render dashboard (never commit real secrets): `DATABASE_URL` (that environment's Neon
+   branch), `CLERK_SECRET_KEY`, the `S3_*` vars, `ADMIN_API_KEY` (any long random string — see
+   below), and optionally `SENTRY_DSN` / `CONFIGCAT_SDK_KEY`.
+4. Push to the tracked branch → Render builds the `Dockerfile` and deploys automatically.
+
+Render's free tier spins down after 15 min idle (cold start ~30s on the next request) — fine
+for preprod/testing. When real traffic shows up, bump `coach-api-prod` to a paid instance in
+the Render dashboard; no code change needed.
+
+### Admin actions
+
+Coach verification (guide §9 — manual/admin-set, no self-serve flow) is gated by a shared
+secret, not a full admin-user system (deliberately minimal for v1). Set `ADMIN_API_KEY` to any
+long random value, then:
+
+```
+curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
+  -H "X-Admin-Key: $ADMIN_API_KEY" -H "Content-Type: application/json" \
+  -d '{"status":"VERIFIED"}'
+```
+
+## Seeding sample data
+
+```
+go run ./cmd/seed
+```
+
+Inserts the same coaches/categories the client's mock repositories used to ship with, so the
+app has something realistic to browse against a real backend. Local/preprod only — never run
+against prod.
+
+## API surface
+
+Full endpoint-by-endpoint mapping lives in
+[`backend-implementation-guide.md`](../Coach/docs/backend-implementation-guide.md) §5 — every
+route in this backend traces back to a row in that document's tables.
+
+## Environments summary
+
+| Env | Branch | DB | Purpose |
+|---|---|---|---|
+| local | any | docker-compose Postgres | day-to-day dev, fully offline-capable |
+| preprod | `preprod` | Neon `preprod` branch | testing against a hosted, shareable instance |
+| prod | `main` | Neon `prod`/`main` branch | real users |
