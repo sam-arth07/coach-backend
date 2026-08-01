@@ -1,0 +1,40 @@
+package messaging
+
+// QueryThread mirrors the client's QueryThread data class (guide §3) exactly
+// — field names/types are load-bearing for the client's JSON decoding.
+//
+// coachName/coacheeName are NOT columns on threads; they're joined from
+// coach_profiles.name / coachee_profiles.name at read time (see
+// repository.go) so profile edits show up immediately without a denormalized
+// copy to keep in sync.
+type QueryThread struct {
+	ID                   string `json:"id"`
+	CoachID              string `json:"coachId"`
+	CoachName            string `json:"coachName"`
+	CoacheeName          string `json:"coacheeName"`
+	LastMessagePreview   string `json:"lastMessagePreview"`
+	LastMessageAtEpochMs int64  `json:"lastMessageAtEpochMs"`
+	// Unread is computed per-request from whichever of
+	// unread_by_coach/unread_by_coachee applies to the viewer — see
+	// unreadForViewer in service.go. It is never a stored column itself.
+	Unread bool `json:"unread"`
+}
+
+// QueryMessage mirrors the client's QueryMessage data class (guide §3).
+type QueryMessage struct {
+	ID       string `json:"id"`
+	ThreadID string `json:"threadId"`
+	// SenderIsCoach is always derived server-side from the sender's actual
+	// DB relationship to the thread at send time — never trusted from a
+	// client request body. See participantRole in service.go.
+	SenderIsCoach bool   `json:"senderIsCoach"`
+	Text          string `json:"text"`
+	SentAtEpochMs int64  `json:"sentAtEpochMs"`
+}
+
+// listResponse is the standard pagination envelope (CLAUDE.md's pagination
+// convention / guide §9): {"items": [...], "total": N}.
+type listResponse[T any] struct {
+	Items []T   `json:"items"`
+	Total int64 `json:"total"`
+}
