@@ -16,6 +16,11 @@ type Config struct {
 
 	ClerkSecretKey string
 
+	// AdminAPIKey gates internal/admin's endpoints (X-Admin-Key header,
+	// constant-time compared). Deliberately not Clerk-backed — there's no
+	// admin-role concept anywhere else in this system. See internal/admin.
+	AdminAPIKey string
+
 	// S3-compatible object storage (LocalStack locally, R2/S3 hosted).
 	S3Endpoint        string
 	S3Region          string
@@ -40,6 +45,7 @@ func Load() (Config, error) {
 		Port:              getEnv("PORT", "8080"),
 		DatabaseURL:       os.Getenv("DATABASE_URL"),
 		ClerkSecretKey:    os.Getenv("CLERK_SECRET_KEY"),
+		AdminAPIKey:       os.Getenv("ADMIN_API_KEY"),
 		S3Endpoint:        os.Getenv("S3_ENDPOINT"),
 		S3Region:          getEnv("S3_REGION", "us-east-1"),
 		S3Bucket:          os.Getenv("S3_BUCKET"),
@@ -59,6 +65,9 @@ func Load() (Config, error) {
 	}
 	if cfg.ClerkSecretKey == "" {
 		return cfg, fmt.Errorf("CLERK_SECRET_KEY is required")
+	}
+	if cfg.AdminAPIKey == "" {
+		return cfg, fmt.Errorf("ADMIN_API_KEY is required")
 	}
 	return cfg, nil
 }

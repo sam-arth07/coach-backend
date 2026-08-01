@@ -13,6 +13,11 @@ import (
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
+	// One row per coach that has at least one thread: total distinct threads,
+	// and how many of those threads contain at least one coach-sent message.
+	// Coaches with zero threads simply don't appear here (see internal/jobs,
+	// which skips writing a responsiveness_stats row for them entirely).
+	ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
 	CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error)
@@ -24,7 +29,9 @@ type Querier interface {
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error)
+	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)
+	UpsertResponsivenessStat(ctx context.Context, arg UpsertResponsivenessStatParams) error
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
 
