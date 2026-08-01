@@ -82,5 +82,5 @@ RETURNING *;
 -- name: HasCoachReply :one
 SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach = true) AS has_reply;
 
--- name: CoachProfileExists :one
+-- name: CoachProfileExistsForThread :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;

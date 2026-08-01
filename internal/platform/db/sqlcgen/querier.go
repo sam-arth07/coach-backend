@@ -13,12 +13,15 @@ import (
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
+	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
 	// One row per coach that has at least one thread: total distinct threads,
 	// and how many of those threads contain at least one coach-sent message.
 	// Coaches with zero threads simply don't appear here (see internal/jobs,
 	// which skips writing a responsiveness_stats row for them entirely).
 	ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
+	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
+	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
 	CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error)
 	// Existence check only (does the coachId reference a real coach_profiles
@@ -26,10 +29,22 @@ type Querier interface {
 	// See CLAUDE.md "Ownership boundary example".
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
+	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
+	GetThreadWithNamesByCoachAndCoachee(ctx context.Context, arg GetThreadWithNamesByCoachAndCoacheeParams) (GetThreadWithNamesByCoachAndCoacheeRow, error)
+	GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, error)
+	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
+	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
+	ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error)
 	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error)
+	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
+	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
+	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
+	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
+	UpdateThreadAfterMessage(ctx context.Context, arg UpdateThreadAfterMessageParams) error
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)
 	UpsertResponsivenessStat(ctx context.Context, arg UpsertResponsivenessStatParams) error
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)

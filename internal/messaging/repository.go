@@ -256,7 +256,7 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 // CoachExists reports whether coachUserID has a coach_profiles row — used to
 // validate POST /threads' coachId before doing anything else (404 if not).
 func (r *Repository) CoachExists(ctx context.Context, coachUserID uuid.UUID) (bool, error) {
-	exists, err := r.q.CoachProfileExists(ctx, coachUserID)
+	exists, err := r.q.CoachProfileExistsForThread(ctx, coachUserID)
 	if err != nil {
 		return false, fmt.Errorf("coach profile exists: %w", err)
 	}

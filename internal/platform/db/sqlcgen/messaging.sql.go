@@ -12,12 +12,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const coachProfileExists = `-- name: CoachProfileExists :one
+const coachProfileExistsForThread = `-- name: CoachProfileExistsForThread :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists
 `
 
-func (q *Queries) CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error) {
-	row := q.db.QueryRow(ctx, coachProfileExists, userID)
+func (q *Queries) CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, coachProfileExistsForThread, userID)
 	var coach_exists bool
 	err := row.Scan(&coach_exists)
 	return coach_exists, err
