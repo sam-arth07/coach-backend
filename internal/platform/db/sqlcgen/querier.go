@@ -12,7 +12,10 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
+	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
+	CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error)
 	// Existence check only (does the coachId reference a real coach_profiles
 	// row) — internal/interest does not own coach_profiles, it only reads it.
 	// See CLAUDE.md "Ownership boundary example".
@@ -20,6 +23,7 @@ type Querier interface {
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error)
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
