@@ -131,13 +131,11 @@ curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
 
 ## Seeding sample data
 
-```
-go run ./cmd/seed
-```
-
-Inserts the same coaches/categories the client's mock repositories used to ship with, so the
-app has something realistic to browse against a real backend. Local/preprod only — never run
-against prod.
+Not yet built. The client's old mock data (10 coaches, 7 categories, 3 threads — see
+`Coach/shared/.../MockCoachRepository.kt` and `MockQueriesRepository.kt`) would make a good
+seed set for local/preprod testing; someone picking this up should add a `cmd/seed` following
+the same pattern as the rest of this codebase (raw SQL via `pgx`, since it's a one-off script
+outside the sqlc-typed query layer).
 
 ## API surface
 

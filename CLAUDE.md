@@ -14,14 +14,41 @@ Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free
 | PR0 | Scaffold: config, logger, chi router, apierror, Dockerfile, docker-compose, CI | done |
 | PR1 | Schema migrations (all tables) + sqlc scaffolding | done |
 | PR2 | Clerk auth middleware, user/role sync (`GET /me`, `POST /me/role`) | done |
-| PR3 | Coach discovery + coach's own profile + ranking scorer | not started |
-| PR4 | Coachee profile | not started |
-| PR5 | Media (presigned S3 upload) | not started |
+| PR3 | Coach discovery + coach's own profile + ranking scorer | done |
+| PR4 | Coachee profile | done |
+| PR5 | Media (presigned S3 upload) | done |
 | PR6 | Interests/leads | done |
-| PR7 | Reviews | not started |
-| PR8 | Messaging (threads/messages) | not started |
-| PR9 | Admin verification + responsiveness batch job | not started |
-| PR10 | render.yaml, CD, seed script, final README | not started |
+| PR7 | Reviews | done |
+| PR8 | Messaging (threads/messages) | done |
+| PR9 | Admin verification + responsiveness batch job | done |
+| PR10 | render.yaml + README done; `cmd/api/main.go` fully wired; seed script + live-DB smoke test still open | partial |
+
+All domain packages built in parallel worktrees (`pr3-coach` .. `pr9-admin-jobs`), reviewed,
+and merged into `master` one at a time — each merge hit the same one conflict shape
+(`internal/platform/db/sqlcgen/querier.go`, resolved by `sqlc generate` after merge, never by
+hand-editing generated code) plus one real issue: two domains independently named a query
+`CoachProfileExists` (sqlc's query names are global, not per-file) — renamed messaging's to
+`CoachProfileExistsForThread`. `go build ./... && go vet ./... && go test ./...` all green on
+`master` as of the last commit in this file's history.
+
+**Known open item, flagged by the PR3 agent, not resolved**: `CoachProfile` (the client's edit
+DTO) has no `deliveryMode`/`subcategory`/`location` fields, but `GET /coaches` gates
+marketplace visibility on `coach_profiles.delivery_mode`/`price_per_session` being set. A coach
+who only ever calls `PUT /me/coach-profile` today can never satisfy that filter — this needs a
+product/client-side decision (either the client DTO grows those fields, or the visibility rule
+changes), not a backend-only fix.
+
+**Live-DB verification was never run in the building session** — Docker Desktop was unstable
+under this sandbox's memory pressure (a large unrelated project's containers were competing for
+RAM). Every PR was verified via `go build`/`go vet`/`go test`/`sqlc generate` (none of which
+need a live connection) but nobody has run migrations against a real Postgres and hit the API
+end-to-end yet. Do that before calling this deployable:
+```
+docker compose up -d postgres
+migrate -path db/migrations -database "$DATABASE_URL" up
+go run ./cmd/api
+curl localhost:8080/healthz
+```
 
 Full plan with rationale: `C:\Users\Samarth\.claude\plans\quirky-weaving-cocoa.md` (only
 readable from this machine, not part of the repo).
