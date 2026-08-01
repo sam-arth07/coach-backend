@@ -21,7 +21,7 @@ Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free
 | PR7 | Reviews | done |
 | PR8 | Messaging (threads/messages) | done |
 | PR9 | Admin verification + responsiveness batch job | done |
-| PR10 | render.yaml + README done; `cmd/api/main.go` fully wired; seed script + live-DB smoke test still open | partial |
+| PR10 | render.yaml, README, `cmd/api/main.go` wiring, `cmd/seed` all done; live-DB smoke test still open | partial |
 
 All domain packages built in parallel worktrees (`pr3-coach` .. `pr9-admin-jobs`), reviewed,
 and merged into `master` one at a time — each merge hit the same one conflict shape
