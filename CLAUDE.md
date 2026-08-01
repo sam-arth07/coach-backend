@@ -17,7 +17,7 @@ Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free
 | PR3 | Coach discovery + coach's own profile + ranking scorer | not started |
 | PR4 | Coachee profile | not started |
 | PR5 | Media (presigned S3 upload) | not started |
-| PR6 | Interests/leads | not started |
+| PR6 | Interests/leads | done |
 | PR7 | Reviews | not started |
 | PR8 | Messaging (threads/messages) | not started |
 | PR9 | Admin verification + responsiveness batch job | not started |
