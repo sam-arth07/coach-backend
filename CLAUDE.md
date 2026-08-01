@@ -1,0 +1,141 @@
+# coach-backend
+
+Backend for the "Coach" KMP/Compose app (`C:\Users\Samarth\Desktop\Coach`). The spec this
+whole repo implements is `C:\Users\Samarth\Desktop\Coach\docs\backend-implementation-guide.md`
+— every endpoint, field name, and nullability rule in this codebase traces back to that
+document. Read it first if something here seems arbitrary; it usually isn't.
+
+Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free-tier.
+
+## Status (update this section as PRs land)
+
+| PR | Scope | Status |
+|----|-------|--------|
+| PR0 | Scaffold: config, logger, chi router, apierror, Dockerfile, docker-compose, CI | done |
+| PR1 | Schema migrations (all tables) + sqlc scaffolding | done |
+| PR2 | Clerk auth middleware, user/role sync (`GET /me`, `POST /me/role`) | done |
+| PR3 | Coach discovery + coach's own profile + ranking scorer | not started |
+| PR4 | Coachee profile | not started |
+| PR5 | Media (presigned S3 upload) | not started |
+| PR6 | Interests/leads | not started |
+| PR7 | Reviews | not started |
+| PR8 | Messaging (threads/messages) | not started |
+| PR9 | Admin verification + responsiveness batch job | not started |
+| PR10 | render.yaml, CD, seed script, final README | not started |
+
+Full plan with rationale: `C:\Users\Samarth\.claude\plans\quirky-weaving-cocoa.md` (only
+readable from this machine, not part of the repo).
+
+## Architecture
+
+**Modular monolith.** One Go binary (`cmd/api`), one Postgres DB. Each `internal/<domain>`
+package owns its own tables and only exposes a Go interface — no domain package reaches into
+another's `repository.go` directly. This is what makes a future microservice split (if 1000
+users becomes 1,000,000) a "lift a package out" job instead of a rewrite. At current scale,
+splitting into real microservices would only add network hops and distributed-transaction
+pain for no benefit — see e.g. the `threads` unique-constraint idempotency (§5.7 of the
+guide), which needs one DB and one transaction to be correct.
+
+**Why these tools:**
+- **chi** router — stdlib-`net/http`-compatible middleware chain, no magic.
+- **sqlc** + **pgx/v5** — hand-written SQL in `db/queries/*.sql`, sqlc generates typed Go into
+  `internal/platform/db/sqlcgen` (gitignored generation output is NOT gitignored — it's
+  checked in like any other generated-but-required code; run `sqlc generate` after editing
+  any `.sql` file and commit the result). No ORM.
+- **golang-migrate** — schema migrations in `db/migrations`, sequential numbered pairs
+  (`NNNNNN_name.up.sql` / `.down.sql`).
+- **Clerk** (not custom OTP/JWT) — owns phone+OTP sign-in and session tokens. The backend
+  never touches SMS/OTP/JWT itself; it verifies Clerk session JWTs and lazily mirrors identity
+  into a local `users` table. See `internal/auth`.
+
+## Identity model (important, non-obvious)
+
+Clerk owns *authentication*. This backend owns *authorization/roles* — Clerk has no concept
+of "coach vs coachee." The flow:
+
+1. Client authenticates with Clerk directly (not through this backend).
+2. Client sends the Clerk session JWT as `Authorization: Bearer <token>` on every API call.
+3. `internal/auth.Repository.Middleware()` verifies the JWT via the Clerk SDK
+   (`clerkhttp.RequireHeaderAuthorization`), then looks up a local `users` row by
+   `clerk_user_id`.
+4. **First time we see a given `clerk_user_id`**: call the Clerk Backend API
+   (`user.Client.Get`) to fetch their phone number, then insert the local `users` row. Every
+   request after that is a plain indexed read — we do not call Clerk's API per-request.
+5. `POST /me/role` adds a row to `user_roles` (a user can hold both COACH and COACHEE —
+   guide §4 flags this as a required future case, so it's modeled as a set from day one, not
+   a single enum column, even though the client only asks for one active role today).
+
+Any domain package that needs "who is calling" chains `authRepo.Middleware()` in front of its
+routes and reads `auth.UserFromContext(ctx)`. Nobody else imports the Clerk SDK or touches the
+`users`/`user_roles` tables directly — that's `internal/auth`'s job alone.
+
+## External services (see `.env.example` for the env vars)
+
+All accounts are free-tier / GitHub Student Pack — **nothing paid for in this project.**
+
+| Service | Used for | Wired in code? |
+|---|---|---|
+| Clerk | Auth (phone OTP, session JWTs) | Yes — `internal/auth` |
+| Neon | Postgres (hosted preprod/prod) | Yes — just `DATABASE_URL` |
+| LocalStack | S3-compatible storage, offline dev | Yes — `internal/platform/storage`, generic S3 client |
+| Cloudflare R2 / AWS S3 | S3-compatible storage, hosted | Yes — same client, different `S3_ENDPOINT` |
+| Sentry | Error tracking | Yes — no-ops if `SENTRY_DSN` unset |
+| ConfigCat | Feature flags | Yes — `internal/platform/featureflag`, no-ops if `CONFIGCAT_SDK_KEY` unset |
+| MSG91 | Future non-auth SMS (e.g. lead notifications) | **No** — key is reserved/documented only, Clerk owns all OTP delivery in v1 |
+| New Relic | APM | **No** — no license key on hand, no clear v1 need alongside Sentry |
+| Zyte | Web scraping | **No** — no identified use case for this backend |
+| testmail.app | Email testing | **No** — app auth is phone-based, not email |
+
+Real secret values live only in the user's local `.env` (gitignored) and in the hosting
+platform's env var UI (Render dashboard). Never in this repo, never in a commit.
+
+## Local dev
+
+```
+cp .env.example .env      # fill in CLERK_SECRET_KEY at minimum
+docker compose up -d postgres
+migrate -path db/migrations -database "$DATABASE_URL" up
+go run ./cmd/api
+```
+
+Toolchain on this machine was installed by hand (not via winget — that hung on a UAC prompt
+it couldn't show headlessly) into `%USERPROFILE%\sdk\go` and `%USERPROFILE%\go\bin`, added to
+the user PATH. `go`, `sqlc`, `migrate` all live there.
+
+## Conventions for new domain PRs
+
+Each `internal/<domain>` package: `routes.go` (implements
+`httpserver.RouteRegistrar.RegisterRoutes(r chi.Router)`), `handler.go`, `service.go` (only if
+there's real business logic beyond CRUD — don't add an empty pass-through layer),
+`repository.go` (wraps `sqlcgen.Queries`), `*_test.go`. All error responses go through
+`internal/platform/apierror` — never write a raw `http.Error` or ad-hoc JSON error body, the
+client depends on the `{code, message}` shape (guide §8).
+
+Full DTO field names/types/nullability rules are in the guide §3 — match them exactly, the
+client's JSON decoding is not forgiving of renames.
+
+**Pagination convention** (guide §9 — every list endpoint needs this before real data volume
+hits it): query params `limit` (default 20, max 100) and `offset` (default 0). Response
+envelope for any paginated list: `{"items": [...], "total": N}`. This is a deliberate
+divergence from the mock's raw-array return — flagged, not silently absorbed, per the guide's
+own instruction (§1). Non-paginated small lists (e.g. `GET /categories`) stay raw arrays.
+
+**Ownership boundary example**: `internal/coach` owns `coach_profiles` and everything
+FK'd to it (`coaches_media`, `certifications`, `session_packages`, `session_days`,
+`coach_categories`). `internal/review` and `internal/interest` own `reviews`/`interests`
+respectively but *read* `coach_profiles` (for coach existence checks, aggregate rating/count
+joins) — that's fine, the DB is shared; what's not fine is one domain's Go code importing
+another domain's `repository.go` types. If two domains need the same data, either query it
+independently (cheap, no coupling) or it belongs in a shared platform package.
+
+**Migrations owned per-domain**: PR1 laid down the base schema. If a domain PR needs an
+additional column/table beyond that (e.g. a `coach_profiles.is_featured` flag), add a new
+sequential migration file — don't edit an already-applied migration. Run
+`migrate -path db/migrations -database "$DATABASE_URL" up` to apply, `sqlc generate` after
+any query/schema change, then `go build ./... && go vet ./...` before considering the PR done.
+
+**Auth in handlers**: never trust a client-supplied field for "who is the caller" (e.g. a
+`senderIsCoach` boolean in a message body) — derive it from `auth.UserFromContext(ctx)` plus
+whatever the DB says about the caller's relationship to the resource (thread participant,
+resource owner, etc.). The client can lie in a request body; it can't lie about which Clerk
+session it holds.
