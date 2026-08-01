@@ -12,8 +12,12 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
+	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
+	CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error)
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
 
