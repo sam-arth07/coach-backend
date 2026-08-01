@@ -15,7 +15,7 @@ const updateCoachVerificationStatus = `-- name: UpdateCoachVerificationStatus :o
 UPDATE coach_profiles
 SET verification_status = $2, updated_at = now()
 WHERE user_id = $1
-RETURNING user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_session, experience_years, location, availability_set, audience_types, batch_types, verification_status, created_at, updated_at
+RETURNING user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_session, experience_years, location, availability_set, audience_types, batch_types, verification_status, created_at, updated_at, is_featured
 `
 
 type UpdateCoachVerificationStatusParams struct {
@@ -42,6 +42,7 @@ func (q *Queries) UpdateCoachVerificationStatus(ctx context.Context, arg UpdateC
 		&i.VerificationStatus,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.IsFeatured,
 	)
 	return i, err
 }

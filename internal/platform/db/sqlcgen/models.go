@@ -43,6 +43,7 @@ type CoachProfile struct {
 	VerificationStatus string             `json:"verification_status"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
+	IsFeatured         bool               `json:"is_featured"`
 }
 
 type CoacheeProfile struct {
