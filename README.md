@@ -131,11 +131,16 @@ curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
 
 ## Seeding sample data
 
-Not yet built. The client's old mock data (10 coaches, 7 categories, 3 threads — see
-`Coach/shared/.../MockCoachRepository.kt` and `MockQueriesRepository.kt`) would make a good
-seed set for local/preprod testing; someone picking this up should add a `cmd/seed` following
-the same pattern as the rest of this codebase (raw SQL via `pgx`, since it's a one-off script
-outside the sqlc-typed query layer).
+```
+go run ./cmd/seed
+```
+
+Inserts the same 7 categories / 10 coaches / 2 coachees / 3 threads the client's mock
+repositories used to ship with (`MockCoachRepository.kt`, `MockQueriesRepository.kt`), so the
+app has something realistic to browse against a real backend. Idempotent — checks for one
+known seed row first and no-ops if already seeded. Local/preprod only, never run against prod.
+Seeded identities are fake (`clerk_user_id` like `seed_clerk_c1`, no real Clerk account behind
+them) — you can't sign in as them through the app, they're for browsing/read-path testing only.
 
 ## API surface
 
