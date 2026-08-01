@@ -1,0 +1,336 @@
+package messaging
+
+import (
+	"encoding/json"
+	"net/http"
+	"strconv"
+	"strings"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"coach-backend/internal/auth"
+	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/db/sqlcgen"
+)
+
+type Handler struct {
+	repo     *Repository
+	authRepo *auth.Repository
+}
+
+func NewHandler(repo *Repository, authRepo *auth.Repository) *Handler {
+	return &Handler{repo: repo, authRepo: authRepo}
+}
+
+func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
+	return QueryThread{
+		ID:                   t.ID.String(),
+		CoachID:              t.CoachUserID.String(),
+		CoachName:            t.CoachName,
+		CoacheeName:          t.CoacheeName,
+		LastMessagePreview:   t.LastMessagePreview,
+		LastMessageAtEpochMs: t.LastMessageAt.Time.UnixMilli(),
+		Unread:               unread,
+	}
+}
+
+func toQueryMessage(m sqlcgen.Message) QueryMessage {
+	return QueryMessage{
+		ID:            m.ID.String(),
+		ThreadID:      m.ThreadID.String(),
+		SenderIsCoach: m.SenderIsCoach,
+		Text:          m.Text,
+		SentAtEpochMs: m.SentAt.Time.UnixMilli(),
+	}
+}
+
+// pagination reads the shared limit/offset query params (CLAUDE.md's
+// pagination convention): limit default 20 max 100, offset default 0.
+func pagination(r *http.Request) (limit, offset int32) {
+	limit, offset = 20, 0
+	if v := r.URL.Query().Get("limit"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			limit = int32(n)
+		}
+	}
+	if limit > 100 {
+		limit = 100
+	}
+	if v := r.URL.Query().Get("offset"); v != "" {
+		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+			offset = int32(n)
+		}
+	}
+	return limit, offset
+}
+
+func writeJSON(w http.ResponseWriter, status int, body any) {
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
+
+// listThreads handles GET /me/threads?as=coach|coachee&limit=&offset=.
+func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+
+	as := r.URL.Query().Get("as")
+	var requiredRole string
+	switch as {
+	case "coach":
+		requiredRole = "COACH"
+	case "coachee":
+		requiredRole = "COACHEE"
+	default:
+		apierror.Write(w, r, apierror.Validation("as must be 'coach' or 'coachee'"))
+		return
+	}
+	// The `as` param picks which side of the caller's own identity to query
+	// as — a user can hold both roles (CLAUDE.md identity model) — but the
+	// caller must actually hold that role, or this would let a coach peek
+	// at "my threads as a coachee" they never earned.
+	if !auth.HasRole(u, requiredRole) {
+		apierror.Write(w, r, apierror.Forbidden("you do not hold the "+requiredRole+" role"))
+		return
+	}
+
+	limit, offset := pagination(r)
+
+	var (
+		rows  []ThreadWithNames
+		total int64
+		err   error
+	)
+	asCoach := as == "coach"
+	if asCoach {
+		rows, total, err = h.repo.ListThreadsAsCoach(r.Context(), u.ID, limit, offset)
+	} else {
+		rows, total, err = h.repo.ListThreadsAsCoachee(r.Context(), u.ID, limit, offset)
+	}
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	items := make([]QueryThread, len(rows))
+	for i, row := range rows {
+		unread := unreadForViewer(row.UnreadByCoach, row.UnreadByCoachee, asCoach)
+		items[i] = toQueryThread(row, unread)
+	}
+	writeJSON(w, http.StatusOK, listResponse[QueryThread]{Items: items, Total: total})
+}
+
+// parseThreadID reads the {id} URL param. A malformed id can never match a
+// real thread, so it's reported the same as "not found" rather than a 422 —
+// the caller learns nothing more from the distinction.
+func parseThreadID(r *http.Request) (uuid.UUID, error) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		return uuid.UUID{}, apierror.NotFound("thread not found")
+	}
+	return id, nil
+}
+
+// getMessages handles GET /threads/{id}/messages. Side effect (guide §5.7):
+// marks the thread read for the caller's own side only.
+func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+
+	threadID, err := parseThreadID(r)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	thread, err := h.repo.GetThreadByID(r.Context(), threadID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	isCoach, isParticipant := participantRole(u.ID, thread.CoachUserID, thread.CoacheeUserID)
+	if !isParticipant {
+		// Authenticated but not a participant: 403, not 404 — the caller is
+		// allowed to know the thread exists, just not to read it (guide §8).
+		apierror.Write(w, r, apierror.ErrForbidden)
+		return
+	}
+
+	msgs, err := h.repo.MarkReadAndListMessages(r.Context(), threadID, isCoach)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	out := make([]QueryMessage, len(msgs))
+	for i, m := range msgs {
+		out[i] = toQueryMessage(m)
+	}
+	writeJSON(w, http.StatusOK, out)
+}
+
+// hasReply handles GET /threads/{id}/has-reply. Deliberately read-only — no
+// mark-read side effect — so the coach dashboard's reply-rate stat can check
+// status without the side effect of getMessages (guide §5.7).
+func (h *Handler) hasReply(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+
+	threadID, err := parseThreadID(r)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	thread, err := h.repo.GetThreadByID(r.Context(), threadID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	if _, isParticipant := participantRole(u.ID, thread.CoachUserID, thread.CoacheeUserID); !isParticipant {
+		apierror.Write(w, r, apierror.ErrForbidden)
+		return
+	}
+
+	has, err := h.repo.HasCoachReply(r.Context(), threadID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]bool{"hasReply": has})
+}
+
+type sendMessageRequest struct {
+	Text string `json:"text"`
+}
+
+// sendMessage handles POST /threads/{id}/messages. senderIsCoach is never
+// read from the request body — it's derived from comparing the caller's
+// session identity to the thread's coach_user_id/coachee_user_id (CLAUDE.md:
+// "never trust a client-supplied field for who the caller is").
+func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+
+	threadID, err := parseThreadID(r)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	var req sendMessageRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	text := strings.TrimSpace(req.Text)
+	if text == "" {
+		apierror.Write(w, r, apierror.Validation("text is required"))
+		return
+	}
+
+	thread, err := h.repo.GetThreadByID(r.Context(), threadID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	isCoach, isParticipant := participantRole(u.ID, thread.CoachUserID, thread.CoacheeUserID)
+	if !isParticipant {
+		apierror.Write(w, r, apierror.ErrForbidden)
+		return
+	}
+
+	msg, err := h.repo.SendMessage(r.Context(), threadID, isCoach, text)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	writeJSON(w, http.StatusCreated, toQueryMessage(msg))
+}
+
+type createThreadRequest struct {
+	CoachID   string `json:"coachId"`
+	CoachName string `json:"coachName"`
+	// CoacheeName is a client-supplied display hint only (same situation as
+	// InterestRequest in the interest domain) — coachee_profiles.name is the
+	// source of truth read back via the join in toQueryThread. We don't
+	// persist it.
+	CoacheeName  string `json:"coacheeName"`
+	FirstMessage string `json:"firstMessage"`
+}
+
+// createThread handles POST /threads. Authed as a coachee; idempotent per
+// (coachId, caller) — see CreateThreadIdempotent for the transaction that
+// enforces this against the DB's UNIQUE(coach_user_id, coachee_user_id)
+// constraint.
+func (h *Handler) createThread(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	if !auth.HasRole(u, "COACHEE") {
+		apierror.Write(w, r, apierror.Forbidden("you must hold the COACHEE role to start a thread"))
+		return
+	}
+
+	var req createThreadRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	firstMessage := strings.TrimSpace(req.FirstMessage)
+	if firstMessage == "" {
+		apierror.Write(w, r, apierror.Validation("firstMessage is required"))
+		return
+	}
+	coachID, err := uuid.Parse(req.CoachID)
+	if err != nil {
+		apierror.Write(w, r, apierror.NotFound("coach not found"))
+		return
+	}
+
+	exists, err := h.repo.CoachExists(r.Context(), coachID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	if !exists {
+		apierror.Write(w, r, apierror.NotFound("coach not found"))
+		return
+	}
+
+	result, err := h.repo.CreateThreadIdempotent(r.Context(), coachID, u.ID, firstMessage)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+
+	status := http.StatusOK
+	if result.Created {
+		status = http.StatusCreated
+	}
+	// Caller is always the coachee here (role-gated above), so "unread" in
+	// the response reflects the coachee's own view of the thread they just
+	// created or reused.
+	unread := unreadForViewer(result.Thread.UnreadByCoach, result.Thread.UnreadByCoachee, false)
+	writeJSON(w, status, toQueryThread(result.Thread, unread))
+}

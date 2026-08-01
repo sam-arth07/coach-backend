@@ -12,8 +12,23 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
+	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
+	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
+	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
+	GetThreadWithNamesByCoachAndCoachee(ctx context.Context, arg GetThreadWithNamesByCoachAndCoacheeParams) (GetThreadWithNamesByCoachAndCoacheeRow, error)
+	GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
+	HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, error)
+	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
+	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
+	ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error)
+	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
+	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
+	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
+	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
+	UpdateThreadAfterMessage(ctx context.Context, arg UpdateThreadAfterMessageParams) error
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
 
