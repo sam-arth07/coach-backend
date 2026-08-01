@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: coach
+      POSTGRES_PASSWORD: coach
+      POSTGRES_DB: coach
+    ports:
+      - "5433:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U coach"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  # Local S3-compatible storage for fully offline media testing.
+  # Not started by default — `docker compose --profile storage up` to include it.
+  # Prefer the hosted LocalStack instance (see .env.example) when online.
+  localstack:
+    image: localstack/localstack:3
+    profiles: ["storage"]
+    environment:
+      SERVICES: s3
+    ports:
+      - "4566:4566"
+    volumes:
+      - localstack-data:/var/lib/localstack
+
+volumes:
+  pgdata:
+  localstack-data:
