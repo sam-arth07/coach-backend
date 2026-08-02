@@ -21,7 +21,7 @@ Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free
 | PR7 | Reviews | done |
 | PR8 | Messaging (threads/messages) | done |
 | PR9 | Admin verification + responsiveness batch job | done |
-| PR10 | render.yaml, README, `cmd/api/main.go` wiring, `cmd/seed` all done; live-DB smoke test still open | partial |
+| PR10 | render.yaml, README, `cmd/api/main.go` wiring, `cmd/seed` all done; live-DB verified | done |
 
 All domain packages built in parallel worktrees (`pr3-coach` .. `pr9-admin-jobs`), reviewed,
 and merged into `master` one at a time — each merge hit the same one conflict shape
@@ -38,17 +38,31 @@ who only ever calls `PUT /me/coach-profile` today can never satisfy that filter 
 product/client-side decision (either the client DTO grows those fields, or the visibility rule
 changes), not a backend-only fix.
 
-**Live-DB verification was never run in the building session** — Docker Desktop was unstable
-under this sandbox's memory pressure (a large unrelated project's containers were competing for
-RAM). Every PR was verified via `go build`/`go vet`/`go test`/`sqlc generate` (none of which
-need a live connection) but nobody has run migrations against a real Postgres and hit the API
-end-to-end yet. Do that before calling this deployable:
+**Live-DB verification ran and found one real bug, now fixed.** Docker Desktop was too
+unstable under memory pressure on the dev machine (competing with Android Studio + an
+emulator) to use reliably, so this first live run used **native PostgreSQL for Windows**
+instead — the no-installer zip binaries (no admin/service registration needed), extracted to
+`%USERPROFILE%\sdk\pgsql`, data dir at `%USERPROFILE%\sdk\pgdata`, started manually on port
+5433 with `--auth=trust` (matches `docker-compose.yml`'s port choice, so `DATABASE_URL` didn't
+need to change):
+```powershell
+& "$env:USERPROFILE\sdk\pgsql\bin\pg_ctl.exe" -D "$env:USERPROFILE\sdk\pgdata" -l "$env:USERPROFILE\sdk\pg.log" -o "-p 5433" start
 ```
-docker compose up -d postgres
-migrate -path db/migrations -database "$DATABASE_URL" up
-go run ./cmd/api
-curl localhost:8080/healthz
-```
+`docker compose up -d postgres` is still the primary documented path (README) for anyone with
+headroom to run Docker Desktop — this is a fallback for exactly the situation this machine hit.
+
+Migrations applied cleanly, `cmd/seed` ran cleanly, and hitting the live API surfaced a real
+bug: **`GET /me` (and every other 🔒 route) returned a bare `403` with an empty body — not the
+`{code,message}` 401 the guide's error contract (§8) requires — when no `Authorization` header
+was sent at all.** Root cause: `internal/auth.Middleware()` used
+`clerkhttp.RequireHeaderAuthorization`, which has its own hardcoded 403-empty-body response for
+that specific case that bypasses the custom `AuthorizationFailureHandler` entirely. Fixed by
+switching to `clerkhttp.WithHeaderAuthorization` (respects the custom handler) and letting
+`syncUser`'s existing nil-claims check — already correct — handle the "no token" case. Verified
+live: missing and invalid `Authorization` headers both now return a proper 401 JSON body. This
+was the kind of bug that `go build`/`go vet`/`go test` structurally cannot catch (it's an
+interaction between two SDK middleware layers, not a compile-time or unit-testable property) —
+concrete evidence for why the live-DB step in the README isn't optional busywork.
 
 Full plan with rationale: `C:\Users\Samarth\.claude\plans\quirky-weaving-cocoa.md` (only
 readable from this machine, not part of the repo).
