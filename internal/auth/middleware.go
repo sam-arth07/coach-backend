@@ -23,15 +23,23 @@ const userContextKey contextKey = iota
 // Every other domain package that needs an authenticated caller chains this
 // in front of its routes and reads auth.UserFromContext — nobody else talks
 // to Clerk or the users table directly.
+//
+// Deliberately uses WithHeaderAuthorization, not RequireHeaderAuthorization:
+// the latter has its own hardcoded 403-with-empty-body response for "no
+// Authorization header at all" that bypasses AuthorizationFailureHandler
+// entirely, breaking the {code,message} error contract (guide §8) for
+// exactly the "no session" case every protected route needs to get right.
+// WithHeaderAuthorization defers that case to syncUser's own nil-claims
+// check below, which already returns a proper 401 apierror.
 func (repo *Repository) Middleware() func(http.Handler) http.Handler {
-	requireSession := clerkhttp.RequireHeaderAuthorization(
+	withSession := clerkhttp.WithHeaderAuthorization(
 		clerkhttp.AuthorizationFailureHandler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			apierror.Write(w, r, apierror.ErrUnauthorized)
 		})),
 	)
 
 	return func(next http.Handler) http.Handler {
-		return requireSession(repo.syncUser(next))
+		return withSession(repo.syncUser(next))
 	}
 }
 
