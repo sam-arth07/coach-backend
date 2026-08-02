@@ -17,6 +17,13 @@ func NewPool(ctx context.Context, databaseURL string) (*pgxpool.Pool, error) {
 	cfg.MaxConns = 10
 	cfg.MaxConnLifetime = time.Hour
 	cfg.HealthCheckPeriod = 30 * time.Second
+	// Without this, a new physical connection to an unreachable Postgres
+	// (down, wrong port, DB not started yet) falls back to the OS-level TCP
+	// connect timeout, which can run 10s+ on some networks — long enough for
+	// a mobile client to give up first and log a bare "context canceled"
+	// with no indication the real problem is "Postgres isn't up." Bound it
+	// so that failure mode is fast and the resulting error is unambiguous.
+	cfg.ConnConfig.ConnectTimeout = 5 * time.Second
 
 	pool, err := pgxpool.NewWithConfig(ctx, cfg)
 	if err != nil {

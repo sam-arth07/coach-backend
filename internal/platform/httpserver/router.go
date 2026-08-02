@@ -4,6 +4,7 @@
 package httpserver
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 	"time"
@@ -11,6 +12,7 @@ import (
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
 	"github.com/go-chi/cors"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // RouteRegistrar is implemented by each domain package to mount its routes.
@@ -20,6 +22,12 @@ type RouteRegistrar interface {
 
 type Options struct {
 	AllowedOrigins []string
+	// DB is optional. If set, /readyz checks it's actually reachable
+	// (bounded, so a down DB fails that check fast rather than hanging).
+	// /healthz stays a pure liveness check with no DB dependency, so a
+	// transient DB blip doesn't flap the whole service down on a host
+	// (Render, etc.) that uses healthCheckPath for liveness.
+	DB *pgxpool.Pool
 }
 
 func NewRouter(opts Options, registrars ...RouteRegistrar) *chi.Mux {
@@ -40,6 +48,7 @@ func NewRouter(opts Options, registrars ...RouteRegistrar) *chi.Mux {
 	}))
 
 	r.Get("/healthz", healthCheck)
+	r.Get("/readyz", readyCheck(opts.DB))
 
 	for _, reg := range registrars {
 		reg.RegisterRoutes(r)
@@ -51,4 +60,31 @@ func NewRouter(opts Options, registrars ...RouteRegistrar) *chi.Mux {
 func healthCheck(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Content-Type", "application/json")
 	_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok"})
+}
+
+// readyCheck pings the DB with a short bound (separate from any per-request
+// timeout) so "is Postgres actually reachable" is a fast, direct question to
+// ask instead of inferring it from a slow, generic request timeout.
+func readyCheck(pool *pgxpool.Pool) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+
+		if pool == nil {
+			w.WriteHeader(http.StatusOK)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "unchecked"})
+			return
+		}
+
+		ctx, cancel := context.WithTimeout(r.Context(), 3*time.Second)
+		defer cancel()
+
+		if err := pool.Ping(ctx); err != nil {
+			w.WriteHeader(http.StatusServiceUnavailable)
+			_ = json.NewEncoder(w).Encode(map[string]string{"status": "unavailable", "db": "unreachable"})
+			return
+		}
+
+		w.WriteHeader(http.StatusOK)
+		_ = json.NewEncoder(w).Encode(map[string]string{"status": "ok", "db": "ok"})
+	}
 }

@@ -76,7 +76,7 @@ func run() error {
 	scheduler := jobs.NewScheduler(responsivenessJob)
 	scheduler.Start()
 
-	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins},
+	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
 		coach.NewHandler(coach.NewRepository(pool), authRepo, coach.WithFeatureFlags(flags)),
 		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
