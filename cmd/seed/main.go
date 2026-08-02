@@ -222,7 +222,7 @@ func run() error {
 
 	coachIDs := make(map[string]uuid.UUID, len(coaches))
 	for i, c := range coaches {
-		userID, err := seedUser(ctx, tx, "seed_clerk_"+c.slug, fmt.Sprintf("+9199900%05d", i+1), "COACH")
+		userID, err := seedUser(ctx, tx, "seed_clerk_"+c.slug, fmt.Sprintf("+91900%07d", i+1), "COACH")
 		if err != nil {
 			return fmt.Errorf("seed user for %s: %w", c.slug, err)
 		}
@@ -275,7 +275,7 @@ func run() error {
 
 	// Two demo coachees: "You" (mirrors the mock's SELF_COACHEE_NAME) and a
 	// second identity so the c2 thread below has a distinct participant.
-	youID, err := seedUser(ctx, tx, "seed_clerk_coachee_you", "+919990000000", "COACHEE")
+	youID, err := seedUser(ctx, tx, "seed_clerk_coachee_you", "+91901000001", "COACHEE")
 	if err != nil {
 		return fmt.Errorf("seed coachee 'You': %w", err)
 	}
@@ -283,7 +283,7 @@ func run() error {
 		return fmt.Errorf("insert coachee_profiles for You: %w", err)
 	}
 
-	suchitraID, err := seedUser(ctx, tx, "seed_clerk_coachee_suchitra", "+919990000001", "COACHEE")
+	suchitraID, err := seedUser(ctx, tx, "seed_clerk_coachee_suchitra", "+91901000002", "COACHEE")
 	if err != nil {
 		return fmt.Errorf("seed coachee Suchitra: %w", err)
 	}
