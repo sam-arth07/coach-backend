@@ -132,6 +132,18 @@ The free instance sleeps after 15 minutes idle, and the next request then takes 
 When real traffic shows up, pick a paid instance in the service's settings on Render, and make the same
 change in `render.yaml`, which the running service doesn't follow.
 
+### 4. Push notifications (Firebase)
+
+Without a key the API runs normally and sends no notifications.
+
+1. In the [Firebase console](https://console.firebase.google.com), open the project the app uses, then
+   **Project settings > Service accounts > Generate new private key**.
+2. Paste the whole contents of the file into `FCM_SERVICE_ACCOUNT_JSON` under the service's
+   **Environment** on Render, then delete the file. Never commit it.
+
+The free plan of Firebase is enough and doesn't ask for a card. While the free Render instance sleeps,
+retries wait until the next request wakes it. How it works: [`push/README.md`](push/README.md).
+
 ### Admin actions
 
 Coach verification (guide §9 — manual/admin-set, no self-serve flow) is gated by a shared

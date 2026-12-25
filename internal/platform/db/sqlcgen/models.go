@@ -140,6 +140,23 @@ type Message struct {
 	RequestID     pgtype.UUID        `json:"request_id"`
 }
 
+type PushDelivery struct {
+	ID            int64              `json:"id"`
+	DeviceID      string             `json:"device_id"`
+	UserID        string             `json:"user_id"`
+	CollapseKey   string             `json:"collapse_key"`
+	Message       []byte             `json:"message"`
+	Attempts      int32              `json:"attempts"`
+	NextAttemptAt pgtype.Timestamptz `json:"next_attempt_at"`
+	ExpiresAt     pgtype.Timestamptz `json:"expires_at"`
+}
+
+type PushDevice struct {
+	ID           string             `json:"id"`
+	UserID       string             `json:"user_id"`
+	RegisteredAt pgtype.Timestamptz `json:"registered_at"`
+}
+
 type ResponsivenessStat struct {
 	CoachUserID      uuid.UUID          `json:"coach_user_id"`
 	ReplyRatePercent int32              `json:"reply_rate_percent"`

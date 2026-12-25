@@ -63,6 +63,10 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   photos are deleted right after the transaction and again 15 minutes later by the scheduler, which is also what
   retries a failure. Until then the session's token gets a 401 `ACCOUNT_DELETED`, which tells the app that a
   `DELETE /me` whose answer got lost did work. Messaging someone who is gone is a 409 `ACCOUNT_DELETED`; `accountDeleted` on a thread says so upfront.
+- Push notifications: `push/` is a reusable package that knows nothing about Coach (the linter enforces it);
+  `internal/notification` decides what is sent. Messaging's `appendMessage` notifies the other side in the same
+  transaction, so interests, bookings and cancellations are covered too. To notify about something that isn't a
+  message, call `push.Service.Enqueue` with the transaction. It has its own SQL instead of sqlc, so it can be moved.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 
@@ -151,6 +155,7 @@ All accounts are free-tier / GitHub Student Pack — **nothing paid for in this 
 | Sentry | Error tracking | Yes — no-ops if `SENTRY_DSN` unset |
 | ConfigCat | Feature flags | Yes — `internal/platform/featureflag`, no-ops if `CONFIGCAT_SDK_KEY` unset |
 | MSG91 | Future non-auth SMS (e.g. lead notifications) | **No** — key is reserved/documented only, Clerk owns all OTP delivery in v1 |
+| Firebase Cloud Messaging | Push notifications | Yes, in `push/`; off if `FCM_SERVICE_ACCOUNT_JSON` is unset |
 | New Relic | APM | **No** — no license key on hand, no clear v1 need alongside Sentry |
 | Zyte | Web scraping | **No** — no identified use case for this backend |
 | testmail.app | Email testing | **No** — app auth is phone-based, not email |

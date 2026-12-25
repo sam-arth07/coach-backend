@@ -82,7 +82,7 @@ func (r *Repository) AddRole(ctx context.Context, userID uuid.UUID, role string)
 }
 
 // EraseUser removes the phone number, Clerk id and roles. The row itself stays,
-// see migration 16. Part of deleting an account.
+// see migration 17. Part of deleting an account.
 func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	q := r.q.WithTx(tx)
 	if err := errors.Join(q.EraseUserIdentity(ctx, userID), q.DeleteUserRoles(ctx, userID)); err != nil {

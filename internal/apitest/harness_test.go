@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -35,10 +36,12 @@ import (
 	"coach-backend/internal/interest"
 	"coach-backend/internal/media"
 	"coach-backend/internal/messaging"
+	"coach-backend/internal/notification"
 	"coach-backend/internal/platform/db/dbtest"
 	"coach-backend/internal/platform/httpserver"
 	"coach-backend/internal/platform/storage"
 	"coach-backend/internal/review"
+	"coach-backend/push"
 )
 
 const signingKeyID = "test-key"
@@ -122,6 +125,8 @@ func sessionToken(t *testing.T, clerkUserID string) string {
 type api struct {
 	t       *testing.T
 	pool    *pgxpool.Pool
+	push    *push.Service
+	pushes  pushRecorder
 	handler http.Handler
 	// accounts is for what runs on a schedule and not over HTTP.
 	accounts *account.Service
@@ -132,7 +137,10 @@ func newAPI(t *testing.T) *api {
 	t.Parallel()
 	pool := dbtest.New(t)
 	authRepo := auth.NewRepository(pool)
-	messagingRepo := messaging.NewRepository(pool)
+	pushes := make(pushRecorder, 100)
+	pushService := push.New(pool, pushes, slog.Default())
+	notifier := notification.NewNotifier(pushService)
+	messagingRepo := messaging.NewRepository(pool, notifier)
 	photos, err := storage.NewDisk(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
@@ -143,8 +151,8 @@ func newAPI(t *testing.T) *api {
 	interestRepo := interest.NewRepository(pool, messagingRepo)
 	reviewRepo := review.NewRepository(pool)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
-	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo)
-	return &api{t: t, pool: pool, accounts: accounts, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
+	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, notifier)
+	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
 		account.NewHandler(accounts),
 		coach.NewHandler(coachRepo, authRepo),
@@ -154,7 +162,33 @@ func newAPI(t *testing.T) *api {
 		review.NewHandler(reviewRepo, authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
+		notification.NewHandler(pushService, authRepo),
 	)}
+}
+
+type sentPush struct {
+	device string
+	push.Message
+}
+
+type pushRecorder chan sentPush
+
+func (p pushRecorder) Send(_ context.Context, deviceID string, m push.Message, _ time.Duration) error {
+	p <- sentPush{deviceID, m}
+	return nil
+}
+
+// sentPushes sends what is queued and returns it.
+func (a *api) sentPushes() []sentPush {
+	a.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a.push.Run(ctx)
+	var sent []sentPush
+	for len(a.pushes) > 0 {
+		sent = append(sent, <-a.pushes)
+	}
+	return sent
 }
 
 // user is a signed-in caller. A nil *user makes an anonymous request.

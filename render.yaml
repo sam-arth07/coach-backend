@@ -41,5 +41,5 @@ services:
         sync: false
       - key: S3_SECRET_ACCESS_KEY
         sync: false
-      # Optional, added in the dashboard when wanted: S3_PUBLIC_BASE_URL,
+      # Optional, added in the dashboard when wanted: FCM_SERVICE_ACCOUNT_JSON, S3_PUBLIC_BASE_URL,
       # SENTRY_DSN, CONFIGCAT_SDK_KEY, CORS_ALLOWED_ORIGINS (websites only).

@@ -32,6 +32,10 @@ type Config struct {
 	S3PublicBaseURL   string // public address of the bucket or its CDN; without it photos go through this API
 	MediaDir          string
 
+	// FCMServiceAccountJSON is the Firebase service account key that sends push
+	// notifications. Without it the API runs normally and sends none.
+	FCMServiceAccountJSON string
+
 	SentryDSN       string
 	ConfigCatSDKKey string
 	MSG91AuthKey    string // configured, unused in v1 (Clerk owns OTP)
@@ -43,23 +47,24 @@ type Config struct {
 
 func Load() (Config, error) {
 	cfg := Config{
-		Env:               getEnv("APP_ENV", "local"),
-		Port:              getEnv("PORT", "8080"),
-		DatabaseURL:       os.Getenv("DATABASE_URL"),
-		ClerkSecretKey:    os.Getenv("CLERK_SECRET_KEY"),
-		AdminAPIKey:       os.Getenv("ADMIN_API_KEY"),
-		S3Endpoint:        os.Getenv("S3_ENDPOINT"),
-		S3Region:          getEnv("S3_REGION", "us-east-1"),
-		S3Bucket:          os.Getenv("S3_BUCKET"),
-		S3AccessKeyID:     os.Getenv("S3_ACCESS_KEY_ID"),
-		S3SecretAccessKey: os.Getenv("S3_SECRET_ACCESS_KEY"),
-		S3ForcePathStyle:  getEnvBool("S3_FORCE_PATH_STYLE", true),
-		S3PublicBaseURL:   os.Getenv("S3_PUBLIC_BASE_URL"),
-		MediaDir:          getEnv("MEDIA_DIR", "data/media"),
-		SentryDSN:         os.Getenv("SENTRY_DSN"),
-		ConfigCatSDKKey:   os.Getenv("CONFIGCAT_SDK_KEY"),
-		MSG91AuthKey:      os.Getenv("MSG91_AUTH_KEY"),
-		ShutdownTimeout:   15 * time.Second,
+		Env:                   getEnv("APP_ENV", "local"),
+		Port:                  getEnv("PORT", "8080"),
+		DatabaseURL:           os.Getenv("DATABASE_URL"),
+		ClerkSecretKey:        os.Getenv("CLERK_SECRET_KEY"),
+		AdminAPIKey:           os.Getenv("ADMIN_API_KEY"),
+		S3Endpoint:            os.Getenv("S3_ENDPOINT"),
+		S3Region:              getEnv("S3_REGION", "us-east-1"),
+		S3Bucket:              os.Getenv("S3_BUCKET"),
+		S3AccessKeyID:         os.Getenv("S3_ACCESS_KEY_ID"),
+		S3SecretAccessKey:     os.Getenv("S3_SECRET_ACCESS_KEY"),
+		S3ForcePathStyle:      getEnvBool("S3_FORCE_PATH_STYLE", true),
+		S3PublicBaseURL:       os.Getenv("S3_PUBLIC_BASE_URL"),
+		MediaDir:              getEnv("MEDIA_DIR", "data/media"),
+		FCMServiceAccountJSON: os.Getenv("FCM_SERVICE_ACCOUNT_JSON"),
+		SentryDSN:             os.Getenv("SENTRY_DSN"),
+		ConfigCatSDKKey:       os.Getenv("CONFIGCAT_SDK_KEY"),
+		MSG91AuthKey:          os.Getenv("MSG91_AUTH_KEY"),
+		ShutdownTimeout:       15 * time.Second,
 	}
 	cfg.CORSAllowedOrigins = splitCSV(getEnv("CORS_ALLOWED_ORIGINS", "*"))
 
