@@ -81,6 +81,31 @@ func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 	return i, err
 }
 
+const getMessageByRequestID = `-- name: GetMessageByRequestID :one
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
+`
+
+type GetMessageByRequestIDParams struct {
+	ThreadID      uuid.UUID   `json:"thread_id"`
+	SenderIsCoach bool        `json:"sender_is_coach"`
+	RequestID     pgtype.UUID `json:"request_id"`
+}
+
+func (q *Queries) GetMessageByRequestID(ctx context.Context, arg GetMessageByRequestIDParams) (Message, error) {
+	row := q.db.QueryRow(ctx, getMessageByRequestID, arg.ThreadID, arg.SenderIsCoach, arg.RequestID)
+	var i Message
+	err := row.Scan(
+		&i.ID,
+		&i.ThreadID,
+		&i.SenderIsCoach,
+		&i.Text,
+		&i.SentAt,
+		&i.Seq,
+		&i.RequestID,
+	)
+	return i, err
+}
+
 const getMessageSeq = `-- name: GetMessageSeq :one
 SELECT seq FROM messages WHERE thread_id = $1 AND id = $2
 `
@@ -187,20 +212,28 @@ func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, 
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text, sent_at)
-VALUES ($1, $2, $3, clock_timestamp())
-RETURNING id, thread_id, sender_is_coach, text, sent_at, seq
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
+VALUES ($1, $2, $3, $4, clock_timestamp())
+ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
+RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id
 `
 
 type InsertMessageParams struct {
-	ThreadID      uuid.UUID `json:"thread_id"`
-	SenderIsCoach bool      `json:"sender_is_coach"`
-	Text          string    `json:"text"`
+	ThreadID      uuid.UUID   `json:"thread_id"`
+	SenderIsCoach bool        `json:"sender_is_coach"`
+	Text          string      `json:"text"`
+	RequestID     pgtype.UUID `json:"request_id"`
 }
 
 // clock_timestamp(), not now(): the transaction may have waited for the lock.
+// No row comes back for a request_id this sender already used in the thread.
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error) {
-	row := q.db.QueryRow(ctx, insertMessage, arg.ThreadID, arg.SenderIsCoach, arg.Text)
+	row := q.db.QueryRow(ctx, insertMessage,
+		arg.ThreadID,
+		arg.SenderIsCoach,
+		arg.Text,
+		arg.RequestID,
+	)
 	var i Message
 	err := row.Scan(
 		&i.ID,
@@ -209,6 +242,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.Text,
 		&i.SentAt,
 		&i.Seq,
+		&i.RequestID,
 	)
 	return i, err
 }
@@ -233,7 +267,7 @@ func (q *Queries) InsertThreadIfNotExists(ctx context.Context, arg InsertThreadI
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
 `
 
 type ListMessagesAfterParams struct {
@@ -257,6 +291,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 			&i.Text,
 			&i.SentAt,
 			&i.Seq,
+			&i.RequestID,
 		); err != nil {
 			return nil, err
 		}
@@ -269,7 +304,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesByThread = `-- name: ListMessagesByThread :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq FROM messages WHERE thread_id = $1 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error) {
@@ -288,6 +323,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 			&i.Text,
 			&i.SentAt,
 			&i.Seq,
+			&i.RequestID,
 		); err != nil {
 			return nil, err
 		}

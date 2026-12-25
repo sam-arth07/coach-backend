@@ -45,7 +45,10 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   from the client's own POST would step over a reply that crossed with it. It is only safe because
   messages in a thread commit in `messages.seq` order, so every write goes through messaging's
   `appendMessage`, which locks the thread row first. Order by `seq`, never by `sent_at`.
-- One review per coachee per coach, only once they share a thread. Posting again edits it (200).
+- `POST /interests` and `POST /threads/{id}/messages` take an optional `requestId` (a UUID the app
+  makes up). Repeating it returns what the first attempt stored, with 200 instead of 201, so a retry
+  after a lost response never sends twice. New text needs a new id.
+- One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 
 **Live-DB verification ran and found one real bug, now fixed.** Docker Desktop was too

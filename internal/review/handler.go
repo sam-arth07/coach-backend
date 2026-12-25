@@ -45,6 +45,7 @@ type reviewStore interface {
 	CoachExists(ctx context.Context, coachUserID uuid.UUID) (bool, error)
 	HasContacted(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (bool, error)
 	SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewParams) (sqlcgen.UpsertReviewRow, error)
+	GetReviewBy(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (*sqlcgen.GetReviewByCoacheeRow, error)
 	ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error)
 	CountReviews(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 }
@@ -157,6 +158,36 @@ func (h *Handler) createReview(w http.ResponseWriter, r *http.Request) {
 		ID: row.ID, CoachUserID: row.CoachUserID, CoacheeName: row.CoacheeName,
 		Rating: row.Rating, Comment: row.Comment, CreatedAt: row.CreatedAt,
 	}))
+}
+
+type myReviewResponse struct {
+	Review *Review `json:"review"`
+}
+
+// getMyReview handles GET /coaches/{coachId}/reviews/mine: the review that
+// posting again would edit, or null when the caller hasn't left one.
+func (h *Handler) getMyReview(w http.ResponseWriter, r *http.Request) {
+	coachID, ok := parseCoachID(r)
+	if !ok {
+		apierror.Write(w, r, apierror.NotFound("coach not found"))
+		return
+	}
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	row, err := h.repo.GetReviewBy(r.Context(), coachID, u.ID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	var out myReviewResponse
+	if row != nil {
+		review := toDTO(sqlcgen.ListReviewsByCoachRow(*row))
+		out.Review = &review
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 type listReviewsResponse struct {

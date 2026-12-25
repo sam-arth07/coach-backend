@@ -8,6 +8,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 
 	"coach-backend/internal/auth"
 	"coach-backend/internal/platform/apierror"
@@ -253,6 +254,9 @@ func (h *Handler) hasReply(w http.ResponseWriter, r *http.Request) {
 
 type sendMessageRequest struct {
 	Text string `json:"text"`
+	// RequestID is optional. A client that repeats a request with the same id
+	// gets the message it already sent (200) and not a second one (201).
+	RequestID *uuid.UUID `json:"requestId"`
 }
 
 // sendMessage handles POST /threads/{id}/messages. senderIsCoach is never
@@ -295,13 +299,24 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, err := h.repo.SendMessage(r.Context(), threadID, isCoach, text)
+	msg, created, err := h.repo.SendMessage(r.Context(), threadID, isCoach, text, optionalUUID(req.RequestID))
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, toQueryMessage(msg))
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, toQueryMessage(msg))
+}
+
+func optionalUUID(id *uuid.UUID) pgtype.UUID {
+	if id == nil {
+		return pgtype.UUID{}
+	}
+	return pgtype.UUID{Bytes: *id, Valid: true}
 }
 
 type createThreadRequest struct {

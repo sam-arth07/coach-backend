@@ -70,6 +70,7 @@ type Interest struct {
 	Message       string             `json:"message"`
 	ConsentGiven  bool               `json:"consent_given"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	RequestID     pgtype.UUID        `json:"request_id"`
 }
 
 type Message struct {
@@ -79,6 +80,7 @@ type Message struct {
 	Text          string             `json:"text"`
 	SentAt        pgtype.Timestamptz `json:"sent_at"`
 	Seq           int64              `json:"seq"`
+	RequestID     pgtype.UUID        `json:"request_id"`
 }
 
 type ResponsivenessStat struct {

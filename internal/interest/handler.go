@@ -18,7 +18,7 @@ import (
 // takes the concrete *Repository, satisfying this interface.
 type interestRepository interface {
 	CoachExists(ctx context.Context, coachID uuid.UUID) (bool, error)
-	CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool) (sqlcgen.Interest, error)
+	CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool, requestID *uuid.UUID) (row sqlcgen.Interest, created bool, err error)
 }
 
 type Handler struct {
@@ -40,6 +40,9 @@ type createInterestRequest struct {
 	ServiceName  string `json:"serviceName"`
 	Message      string `json:"message"`
 	ConsentGiven bool   `json:"consentGiven"`
+	// RequestID is optional. A client that repeats a request with the same id
+	// gets the interest it already sent (200) and not a second one (201).
+	RequestID *uuid.UUID `json:"requestId"`
 }
 
 func (h *Handler) createInterest(w http.ResponseWriter, r *http.Request) {
@@ -100,13 +103,17 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request, caller au
 	// is still a valid row, just flagged, not a validation error). Consent
 	// covers sharing contact details; the conversation exposes only a name,
 	// so it opens either way.
-	row, err := h.repo.CreateInterest(r.Context(), coachID, caller.ID, req.ServiceName, message, req.ConsentGiven)
+	row, created, err := h.repo.CreateInterest(r.Context(), coachID, caller.ID, req.ServiceName, message, req.ConsentGiven, req.RequestID)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, toInterestRequest(row))
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, toInterestRequest(row))
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

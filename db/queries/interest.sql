@@ -5,6 +5,11 @@
 SELECT user_id FROM coach_profiles WHERE user_id = $1;
 
 -- name: CreateInterest :one
-INSERT INTO interests (coach_user_id, coachee_user_id, service_name, message, consent_given)
-VALUES ($1, $2, $3, $4, $5)
+-- No row comes back for a request_id the coachee already used with this coach.
+INSERT INTO interests (coach_user_id, coachee_user_id, service_name, message, consent_given, request_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (coachee_user_id, coach_user_id, request_id) DO NOTHING
 RETURNING *;
+
+-- name: GetInterestByRequestID :one
+SELECT * FROM interests WHERE coachee_user_id = $1 AND coach_user_id = $2 AND request_id = $3;

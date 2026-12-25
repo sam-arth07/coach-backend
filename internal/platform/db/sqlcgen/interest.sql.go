@@ -13,9 +13,10 @@ import (
 )
 
 const createInterest = `-- name: CreateInterest :one
-INSERT INTO interests (coach_user_id, coachee_user_id, service_name, message, consent_given)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, coach_user_id, coachee_user_id, service_name, message, consent_given, created_at
+INSERT INTO interests (coach_user_id, coachee_user_id, service_name, message, consent_given, request_id)
+VALUES ($1, $2, $3, $4, $5, $6)
+ON CONFLICT (coachee_user_id, coach_user_id, request_id) DO NOTHING
+RETURNING id, coach_user_id, coachee_user_id, service_name, message, consent_given, created_at, request_id
 `
 
 type CreateInterestParams struct {
@@ -24,8 +25,10 @@ type CreateInterestParams struct {
 	ServiceName   string      `json:"service_name"`
 	Message       string      `json:"message"`
 	ConsentGiven  bool        `json:"consent_given"`
+	RequestID     pgtype.UUID `json:"request_id"`
 }
 
+// No row comes back for a request_id the coachee already used with this coach.
 func (q *Queries) CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error) {
 	row := q.db.QueryRow(ctx, createInterest,
 		arg.CoachUserID,
@@ -33,6 +36,7 @@ func (q *Queries) CreateInterest(ctx context.Context, arg CreateInterestParams) 
 		arg.ServiceName,
 		arg.Message,
 		arg.ConsentGiven,
+		arg.RequestID,
 	)
 	var i Interest
 	err := row.Scan(
@@ -43,6 +47,7 @@ func (q *Queries) CreateInterest(ctx context.Context, arg CreateInterestParams) 
 		&i.Message,
 		&i.ConsentGiven,
 		&i.CreatedAt,
+		&i.RequestID,
 	)
 	return i, err
 }
@@ -59,4 +64,30 @@ func (q *Queries) GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (
 	var user_id uuid.UUID
 	err := row.Scan(&user_id)
 	return user_id, err
+}
+
+const getInterestByRequestID = `-- name: GetInterestByRequestID :one
+SELECT id, coach_user_id, coachee_user_id, service_name, message, consent_given, created_at, request_id FROM interests WHERE coachee_user_id = $1 AND coach_user_id = $2 AND request_id = $3
+`
+
+type GetInterestByRequestIDParams struct {
+	CoacheeUserID pgtype.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID   `json:"coach_user_id"`
+	RequestID     pgtype.UUID `json:"request_id"`
+}
+
+func (q *Queries) GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error) {
+	row := q.db.QueryRow(ctx, getInterestByRequestID, arg.CoacheeUserID, arg.CoachUserID, arg.RequestID)
+	var i Interest
+	err := row.Scan(
+		&i.ID,
+		&i.CoachUserID,
+		&i.CoacheeUserID,
+		&i.ServiceName,
+		&i.Message,
+		&i.ConsentGiven,
+		&i.CreatedAt,
+		&i.RequestID,
+	)
+	return i, err
 }

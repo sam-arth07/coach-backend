@@ -31,6 +31,13 @@ SET coachee_name = EXCLUDED.coachee_name,
     comment = EXCLUDED.comment
 RETURNING id, coach_user_id, coachee_name, rating, comment, created_at, (xmax = 0)::boolean AS created;
 
+-- name: GetReviewByCoachee :one
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+       COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
+FROM reviews r
+LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
+WHERE r.coach_user_id = $1 AND r.coachee_user_id = $2;
+
 -- name: ListReviewsByCoach :many
 SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
