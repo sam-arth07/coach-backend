@@ -37,7 +37,9 @@ func TestOpenChatFetchesOnlyNewMessages(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newCoach(), a.newLearner("Ravi")
 	th := a.newThread(learner, c)
-	own := a.send(learner, th.ID, "are you there?")
+	a.send(learner, th.ID, "are you there?")
+	shown := a.messagesAfter(learner, th.ID, "")
+	own := shown[len(shown)-1]
 
 	if got := a.messagesAfter(learner, th.ID, own.ID); len(got) != 0 {
 		t.Fatalf("nothing new, but got %+v", got)

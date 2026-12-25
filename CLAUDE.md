@@ -37,7 +37,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   `internal/interest` declares an `Inbox` interface that `internal/messaging` implements; that
   (interface plus the caller's `pgx.Tx`) is the pattern for any write spanning two domains.
 - `POST /threads` on an existing pair **appends** the message (200). It used to drop it.
-- An open chat polls `GET /threads/{id}/messages?after=<last message id>`. That is only safe because
+- An open chat polls `GET /threads/{id}/messages?after=<id>`, with the last id a *GET* returned. The id
+  from the client's own POST would step over a reply that crossed with it. It is only safe because
   messages in a thread commit in `messages.seq` order, so every write goes through messaging's
   `appendMessage`, which locks the thread row first. Order by `seq`, never by `sent_at`.
 - One review per coachee per coach, only once they share a thread. Posting again edits it (200).

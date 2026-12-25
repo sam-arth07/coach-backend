@@ -138,6 +138,8 @@ func parseThreadID(r *http.Request) (uuid.UUID, error) {
 
 // getMessages handles GET /threads/{id}/messages?after=<message id>. Without
 // after it returns the whole conversation, with it only what came later.
+// Clients must take after from an earlier response of this endpoint, not from
+// sendMessage: a reply that arrived just before their own message would be skipped.
 // Side effect (guide §5.7): marks the thread read for the caller's own side only.
 func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
 	u, ok := auth.UserFromContext(r.Context())
