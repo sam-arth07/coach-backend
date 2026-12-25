@@ -98,9 +98,6 @@ func newAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	photoRefs := storage.NewRefs("")
-	if _, err := pool.Exec(context.Background(), `INSERT INTO categories (id, name) VALUES ('music', 'Music')`); err != nil {
-		t.Fatal(err)
-	}
 	return &api{t: t, pool: pool, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
 		coach.NewHandler(coach.NewRepository(pool, photoRefs), authRepo),
