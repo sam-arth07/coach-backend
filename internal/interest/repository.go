@@ -93,3 +93,13 @@ func (r *Repository) CreateInterest(ctx context.Context, coachID, coacheeID uuid
 	}
 	return row, true, nil
 }
+
+// EraseUser removes the requests a coach received, and what a coachee wrote in
+// theirs. Part of deleting an account.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	q := r.q.WithTx(tx)
+	if err := errors.Join(q.DeleteInterestsForCoach(ctx, userID), q.EraseInterestMessages(ctx, pgtype.UUID{Bytes: userID, Valid: true})); err != nil {
+		return fmt.Errorf("erase interests: %w", err)
+	}
+	return nil
+}

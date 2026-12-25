@@ -2,8 +2,11 @@
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coach_user_id = $1
@@ -17,8 +20,11 @@ SELECT count(*) FROM threads WHERE coach_user_id = $1;
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coachee_user_id = $1
@@ -35,8 +41,11 @@ SELECT * FROM threads WHERE id = $1;
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.id = $1;
@@ -102,11 +111,23 @@ SELECT availability_set FROM coach_profiles WHERE user_id = $1;
 
 -- name: GetCoachThreadStats :one
 -- The coach home's numbers in one read. A thread counts as replied once the
--- coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+-- coach has sent anything in it. One that can't be answered because the learner
+-- deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 SELECT count(*) AS total,
        count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
+       count(*) FILTER (WHERE r.replied) AS replied,
+       count(*) FILTER (WHERE r.replied OR coachee.deleted_at IS NULL) AS answerable
 FROM threads t
+JOIN users coachee ON coachee.id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach) AS replied
+) r
 WHERE t.coach_user_id = $1;
+
+-- name: LockUsersForMessage :many
+-- Whether the accounts of these two people were deleted. Holds the rows, so that
+-- neither can be while the message, or the booking it belongs to, is written.
+-- Run it before anything that locks the conversation.
+SELECT (deleted_at IS NOT NULL)::boolean AS is_deleted FROM users
+WHERE id IN (sqlc.arg('coach_user_id'), sqlc.arg('coachee_user_id'))
+ORDER BY id FOR KEY SHARE;

@@ -58,6 +58,8 @@ type Booking struct {
 	CancelledByCoach *bool `json:"cancelledByCoach"`
 	// Upcoming is false once the session is over or was cancelled.
 	Upcoming bool `json:"upcoming"`
+	// AccountDeleted is true once the other person deleted their account.
+	AccountDeleted bool `json:"accountDeleted"`
 }
 
 func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
@@ -71,7 +73,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		CoacheeName: b.CoacheeName, CoacheePhotoURL: refs.OptionalURL(b.CoacheePhotoRef),
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
-		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming,
+		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
 	}
 }
 

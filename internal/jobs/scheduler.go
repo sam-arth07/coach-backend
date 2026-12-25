@@ -13,17 +13,27 @@ import (
 // default parser): minute hour day-of-month month day-of-week.
 const responsivenessCronSpec = "0 3 * * *"
 
-// Scheduler runs a ResponsivenessJob on a daily cron schedule. It wraps
+// deletionsCronSpec is this often because a free hosted server sleeps when
+// nobody uses it, so a daily job could miss its moment every day.
+const deletionsCronSpec = "@every 5m"
+
+// Sweeper finishes account deletions. Implemented by internal/account.
+type Sweeper interface {
+	Sweep(ctx context.Context) error
+}
+
+// Scheduler runs the background jobs on their cron schedules. It wraps
 // robfig/cron so callers (main.go) only deal with Start/Stop lifecycle
 // methods, matching the shape of the http.Server they already manage.
 type Scheduler struct {
-	cron *cron.Cron
-	job  *ResponsivenessJob
+	cron      *cron.Cron
+	job       *ResponsivenessJob
+	deletions Sweeper
 }
 
-func NewScheduler(job *ResponsivenessJob) *Scheduler {
+func NewScheduler(job *ResponsivenessJob, deletions Sweeper) *Scheduler {
 	c := cron.New()
-	s := &Scheduler{cron: c, job: job}
+	s := &Scheduler{cron: c, job: job, deletions: deletions}
 
 	if _, err := c.AddFunc(responsivenessCronSpec, s.runScheduled); err != nil {
 		// AddFunc only fails on a malformed cron spec, which is a build-time
@@ -31,8 +41,17 @@ func NewScheduler(job *ResponsivenessJob) *Scheduler {
 		// fail loudly rather than silently never scheduling the job.
 		panic("jobs: invalid cron spec " + responsivenessCronSpec + ": " + err.Error())
 	}
+	if _, err := c.AddFunc(deletionsCronSpec, s.sweepDeletions); err != nil {
+		panic("jobs: invalid cron spec " + deletionsCronSpec + ": " + err.Error())
+	}
 
 	return s
+}
+
+func (s *Scheduler) sweepDeletions() {
+	if err := s.deletions.Sweep(context.Background()); err != nil {
+		slog.Error("account deletions are not finished yet", "error", err)
+	}
 }
 
 // runScheduled is the cron callback. ResponsivenessJob.Run already logs its

@@ -13,3 +13,10 @@ RETURNING *;
 
 -- name: GetInterestByRequestID :one
 SELECT * FROM interests WHERE coachee_user_id = $1 AND coach_user_id = $2 AND request_id = $3;
+
+-- name: DeleteInterestsForCoach :exec
+DELETE FROM interests WHERE coach_user_id = $1;
+
+-- name: EraseInterestMessages :exec
+-- The rows stay, because the number of people interested in a coach is counted from them.
+UPDATE interests SET message = '' WHERE coachee_user_id = $1;

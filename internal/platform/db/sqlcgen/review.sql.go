@@ -13,9 +13,13 @@ import (
 )
 
 const coachProfileExists = `-- name: CoachProfileExists :one
-SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists
+SELECT EXISTS(
+    SELECT 1 FROM coach_profiles cp JOIN users u ON u.id = cp.user_id
+    WHERE cp.user_id = $1 AND u.deleted_at IS NULL
+) AS coach_exists
 `
 
+// A deleted account keeps its row, but can't be reviewed any more.
 func (q *Queries) CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, coachProfileExists, userID)
 	var coach_exists bool
@@ -32,6 +36,30 @@ func (q *Queries) CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const deleteReviewsOfCoach = `-- name: DeleteReviewsOfCoach :exec
+WITH superseded AS (
+    DELETE FROM reviews_superseded s WHERE s.coach_user_id = $1
+)
+DELETE FROM reviews r WHERE r.coach_user_id = $1
+`
+
+func (q *Queries) DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteReviewsOfCoach, coachUserID)
+	return err
+}
+
+const eraseReviewerName = `-- name: EraseReviewerName :exec
+WITH superseded AS (
+    UPDATE reviews_superseded s SET coachee_name = 'Deleted account' WHERE s.coachee_user_id = $1
+)
+UPDATE reviews r SET coachee_name = 'Deleted account' WHERE r.coachee_user_id = $1
+`
+
+func (q *Queries) EraseReviewerName(ctx context.Context, coacheeUserID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, eraseReviewerName, coacheeUserID)
+	return err
 }
 
 const getReviewByCoachee = `-- name: GetReviewByCoachee :one

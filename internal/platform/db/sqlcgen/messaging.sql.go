@@ -59,25 +59,35 @@ func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.
 const getCoachThreadStats = `-- name: GetCoachThreadStats :one
 SELECT count(*) AS total,
        count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
+       count(*) FILTER (WHERE r.replied) AS replied,
+       count(*) FILTER (WHERE r.replied OR coachee.deleted_at IS NULL) AS answerable
 FROM threads t
+JOIN users coachee ON coachee.id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach) AS replied
+) r
 WHERE t.coach_user_id = $1
 `
 
 type GetCoachThreadStatsRow struct {
-	Total   int64 `json:"total"`
-	Unread  int64 `json:"unread"`
-	Replied int64 `json:"replied"`
+	Total      int64 `json:"total"`
+	Unread     int64 `json:"unread"`
+	Replied    int64 `json:"replied"`
+	Answerable int64 `json:"answerable"`
 }
 
 // The coach home's numbers in one read. A thread counts as replied once the
-// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+// coach has sent anything in it. One that can't be answered because the learner
+// deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error) {
 	row := q.db.QueryRow(ctx, getCoachThreadStats, coachUserID)
 	var i GetCoachThreadStatsRow
-	err := row.Scan(&i.Total, &i.Unread, &i.Replied)
+	err := row.Scan(
+		&i.Total,
+		&i.Unread,
+		&i.Replied,
+		&i.Answerable,
+	)
 	return i, err
 }
 
@@ -162,8 +172,11 @@ const getThreadWithNamesByID = `-- name: GetThreadWithNamesByID :one
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.id = $1
@@ -180,6 +193,7 @@ type GetThreadWithNamesByIDRow struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	AccountDeleted     bool               `json:"account_deleted"`
 }
 
 func (q *Queries) GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error) {
@@ -196,6 +210,7 @@ func (q *Queries) GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (Get
 		&i.CreatedAt,
 		&i.CoachName,
 		&i.CoacheeName,
+		&i.AccountDeleted,
 	)
 	return i, err
 }
@@ -339,8 +354,11 @@ const listThreadsAsCoach = `-- name: ListThreadsAsCoach :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coach_user_id = $1
@@ -365,6 +383,7 @@ type ListThreadsAsCoachRow struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	AccountDeleted     bool               `json:"account_deleted"`
 }
 
 func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error) {
@@ -387,6 +406,7 @@ func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoach
 			&i.CreatedAt,
 			&i.CoachName,
 			&i.CoacheeName,
+			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
 		}
@@ -402,8 +422,11 @@ const listThreadsAsCoachee = `-- name: ListThreadsAsCoachee :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
+       COALESCE(cop.name, '') AS coachee_name,
+       (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
+JOIN users coach ON coach.id = t.coach_user_id
+JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coachee_user_id = $1
@@ -428,6 +451,7 @@ type ListThreadsAsCoacheeRow struct {
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	AccountDeleted     bool               `json:"account_deleted"`
 }
 
 func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error) {
@@ -450,10 +474,45 @@ func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoa
 			&i.CreatedAt,
 			&i.CoachName,
 			&i.CoacheeName,
+			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockUsersForMessage = `-- name: LockUsersForMessage :many
+SELECT (deleted_at IS NOT NULL)::boolean AS is_deleted FROM users
+WHERE id IN ($1, $2)
+ORDER BY id FOR KEY SHARE
+`
+
+type LockUsersForMessageParams struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+}
+
+// Whether the accounts of these two people were deleted. Holds the rows, so that
+// neither can be while the message, or the booking it belongs to, is written.
+// Run it before anything that locks the conversation.
+func (q *Queries) LockUsersForMessage(ctx context.Context, arg LockUsersForMessageParams) ([]bool, error) {
+	rows, err := q.db.Query(ctx, lockUsersForMessage, arg.CoachUserID, arg.CoacheeUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []bool
+	for rows.Next() {
+		var is_deleted bool
+		if err := rows.Scan(&is_deleted); err != nil {
+			return nil, err
+		}
+		items = append(items, is_deleted)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

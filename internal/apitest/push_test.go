@@ -47,3 +47,21 @@ func TestRegisterDeviceNeedsASessionAndAnID(t *testing.T) {
 	a.do(nil, "PUT", "/me/push-device", obj{"deviceId": "phone"}, http.StatusUnauthorized, nil)
 	a.do(a.newUser(), "PUT", "/me/push-device", obj{}, http.StatusUnprocessableEntity, nil)
 }
+
+func TestDeletingAnAccountNotifiesTheOtherSideOnly(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	a.registerDevice(c, "coach-phone")
+	a.registerDevice(learner, "learner-phone")
+	a.book(learner, c, a.slots(c)[0])
+	a.sentPushes()
+
+	a.do(learner, "DELETE", "/me", nil, http.StatusNoContent, nil)
+
+	if sent := a.sentPushes(); len(sent) != 1 || sent[0].device != "coach-phone" {
+		t.Errorf("sent = %+v, want the cancellation on the coach's phone", sent)
+	}
+	if n := a.count("push_devices"); n != 1 {
+		t.Errorf("%d devices, want only the coach's", n)
+	}
+}

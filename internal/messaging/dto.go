@@ -18,6 +18,9 @@ type QueryThread struct {
 	// unread_by_coach/unread_by_coachee applies to the viewer — see
 	// unreadForViewer in service.go. It is never a stored column itself.
 	Unread bool `json:"unread"`
+	// AccountDeleted is true once the other person deleted their account. The
+	// conversation can still be read, but nothing can be sent in it.
+	AccountDeleted bool `json:"accountDeleted"`
 }
 
 // QueryMessage mirrors the client's QueryMessage data class (guide §3).
@@ -37,7 +40,7 @@ type ThreadStats struct {
 	Total   int64 `json:"total"`
 	Unread  int64 `json:"unread"`
 	Replied int64 `json:"replied"`
-	// ReplyRatePercent is null without any threads: "no data yet" is not 0%.
+	// ReplyRatePercent is null without threads the coach could answer: "no data yet" is not 0%.
 	ReplyRatePercent *int `json:"replyRatePercent"`
 }
 

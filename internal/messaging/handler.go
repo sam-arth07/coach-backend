@@ -33,6 +33,7 @@ func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
 		LastMessagePreview:   t.LastMessagePreview,
 		LastMessageAtEpochMs: t.LastMessageAt.Time.UnixMilli(),
 		Unread:               unread,
+		AccountDeleted:       t.AccountDeleted,
 	}
 }
 
@@ -144,8 +145,8 @@ func (h *Handler) threadStats(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	stats := ThreadStats{Total: row.Total, Unread: row.Unread, Replied: row.Replied}
-	if row.Total > 0 {
-		percent := ReplyRatePercent(row.Total, row.Replied)
+	if row.Answerable > 0 {
+		percent := ReplyRatePercent(row.Answerable, row.Replied)
 		stats.ReplyRatePercent = &percent
 	}
 	writeJSON(w, http.StatusOK, stats)
@@ -299,7 +300,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, created, err := h.repo.SendMessage(r.Context(), threadID, isCoach, text, optionalUUID(req.RequestID))
+	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, text, optionalUUID(req.RequestID))
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

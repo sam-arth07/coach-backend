@@ -15,7 +15,10 @@ import (
 	"os"
 	"path"
 	"strconv"
+	"strings"
 	"time"
+
+	"github.com/google/uuid"
 
 	"coach-backend/internal/platform/apierror"
 )
@@ -47,7 +50,7 @@ func NewDisk(dir string) (*Disk, error) {
 }
 
 func (d *Disk) PresignUpload(_ context.Context, key Key, contentType string) (string, error) {
-	expires := strconv.FormatInt(d.now().Add(presignLifetime).Unix(), 10)
+	expires := strconv.FormatInt(d.now().Add(PresignLifetime).Unix(), 10)
 	query := url.Values{"expires": {expires}, "signature": {d.sign(key, contentType, expires)}}
 	return "/" + string(key) + "?" + query.Encode(), nil
 }
@@ -104,4 +107,11 @@ func (d *Disk) Serve(w http.ResponseWriter, r *http.Request, key Key) {
 	w.Header().Set("Cache-Control", "public, max-age=31536000, immutable") // a key's photo never changes
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	http.ServeContent(w, r, path.Base(string(key)), time.Time{}, f)
+}
+
+func (d *Disk) DeleteAll(_ context.Context, owner uuid.UUID) error {
+	if err := d.root.RemoveAll(strings.TrimSuffix(ownerFolder(owner), "/")); err != nil {
+		return fmt.Errorf("delete photos: %w", err)
+	}
+	return nil
 }

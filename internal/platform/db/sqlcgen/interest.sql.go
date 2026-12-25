@@ -52,6 +52,25 @@ func (q *Queries) CreateInterest(ctx context.Context, arg CreateInterestParams) 
 	return i, err
 }
 
+const deleteInterestsForCoach = `-- name: DeleteInterestsForCoach :exec
+DELETE FROM interests WHERE coach_user_id = $1
+`
+
+func (q *Queries) DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteInterestsForCoach, coachUserID)
+	return err
+}
+
+const eraseInterestMessages = `-- name: EraseInterestMessages :exec
+UPDATE interests SET message = '' WHERE coachee_user_id = $1
+`
+
+// The rows stay, because the number of people interested in a coach is counted from them.
+func (q *Queries) EraseInterestMessages(ctx context.Context, coacheeUserID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, eraseInterestMessages, coacheeUserID)
+	return err
+}
+
 const getCoachProfileUserID = `-- name: GetCoachProfileUserID :one
 SELECT user_id FROM coach_profiles WHERE user_id = $1
 `

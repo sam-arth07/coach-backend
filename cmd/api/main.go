@@ -14,6 +14,7 @@ import (
 	"github.com/clerk/clerk-sdk-go/v2"
 
 	schema "coach-backend/db"
+	"coach-backend/internal/account"
 	"coach-backend/internal/admin"
 	"coach-backend/internal/auth"
 	"coach-backend/internal/booking"
@@ -91,11 +92,18 @@ func run() error {
 	}
 	log.Info("push notifications", "enabled", pushSender != nil)
 	pushService := push.New(pool, pushSender, log)
-	messagingRepo := messaging.NewRepository(pool, notification.NewNotifier(pushService))
+	notifier := notification.NewNotifier(pushService)
+	messagingRepo := messaging.NewRepository(pool, notifier)
 	coachRepo := coach.NewRepository(pool, photoRefs)
 
-	responsivenessJob := jobs.NewResponsivenessJob(pool)
-	scheduler := jobs.NewScheduler(responsivenessJob)
+	coacheeRepo := coachee.NewRepository(pool)
+	interestRepo := interest.NewRepository(pool, messagingRepo)
+	reviewRepo := review.NewRepository(pool)
+	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
+	// A package that stores anything about a person belongs in this list.
+	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, notifier)
+
+	scheduler := jobs.NewScheduler(jobs.NewResponsivenessJob(pool), accounts)
 	scheduler.Start()
 
 	pushCtx, stopPush := context.WithCancel(context.Background())
@@ -108,13 +116,14 @@ func run() error {
 
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
+		account.NewHandler(accounts),
 		coach.NewHandler(coachRepo, authRepo, coach.WithFeatureFlags(flags)),
-		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
+		coachee.NewHandler(coacheeRepo, authRepo, photoRefs),
 		media.NewHandler(photos, photoRefs, authRepo),
-		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
-		review.NewHandler(review.NewRepository(pool), authRepo),
+		interest.NewHandler(interestRepo, authRepo),
+		review.NewHandler(reviewRepo, authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
-		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
+		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		notification.NewHandler(pushService, authRepo),
 		admin.NewHandler(pool, cfg.AdminAPIKey),
 	)

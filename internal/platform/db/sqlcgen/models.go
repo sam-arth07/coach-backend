@@ -9,6 +9,12 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type AccountDeletion struct {
+	UserID      uuid.UUID          `json:"user_id"`
+	ClerkUserID string             `json:"clerk_user_id"`
+	RequestedAt pgtype.Timestamptz `json:"requested_at"`
+}
+
 type Booking struct {
 	ID               uuid.UUID          `json:"id"`
 	CoachUserID      uuid.UUID          `json:"coach_user_id"`
@@ -43,6 +49,7 @@ type BookingDetail struct {
 	CoacheeName      string             `json:"coachee_name"`
 	CoacheePhotoRef  *string            `json:"coachee_photo_ref"`
 	ThreadID         uuid.UUID          `json:"thread_id"`
+	AccountDeleted   bool               `json:"account_deleted"`
 }
 
 type BookingHour struct {
@@ -207,6 +214,7 @@ type User struct {
 	ClerkUserID string             `json:"clerk_user_id"`
 	PhoneNumber string             `json:"phone_number"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	DeletedAt   pgtype.Timestamptz `json:"deleted_at"`
 }
 
 type UserRole struct {

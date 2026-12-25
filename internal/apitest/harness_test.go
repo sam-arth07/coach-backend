@@ -19,6 +19,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -26,6 +28,7 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"coach-backend/internal/account"
 	"coach-backend/internal/auth"
 	"coach-backend/internal/booking"
 	"coach-backend/internal/coach"
@@ -53,6 +56,10 @@ func TestMain(m *testing.M) {
 		log.Fatal(err)
 	}
 	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if id, isUser := strings.CutPrefix(r.URL.Path, "/users/"); isUser {
+			clerkUsers.serve(w, r, id)
+			return
+		}
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
 			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": signingKeyID,
@@ -64,6 +71,36 @@ func TestMain(m *testing.M) {
 	code := m.Run()
 	jwks.Close()
 	os.Exit(code)
+}
+
+// clerkUsers stands in for Clerk's /users/{id}: every user exists until deleted.
+var clerkUsers fakeClerkUsers
+
+type fakeClerkUsers struct {
+	deleted sync.Map // id -> true
+	down    sync.Map // id -> true makes deleting that user fail
+}
+
+func (f *fakeClerkUsers) serve(w http.ResponseWriter, r *http.Request, id string) {
+	w.Header().Set("Content-Type", "application/json")
+	_, gone := f.deleted.Load(id)
+	_, down := f.down.Load(id)
+	switch {
+	case down:
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte(`{"errors":[]}`))
+	case gone:
+		w.WriteHeader(http.StatusNotFound)
+		_, _ = w.Write([]byte(`{"errors":[{"code":"resource_not_found"}]}`))
+	case r.Method == http.MethodDelete:
+		f.deleted.Store(id, true)
+		_ = json.NewEncoder(w).Encode(map[string]any{"id": id, "deleted": true})
+	default:
+		_ = json.NewEncoder(w).Encode(map[string]any{
+			"id": id, "primary_phone_number_id": "p1",
+			"phone_numbers": []map[string]string{{"id": "p1", "phone_number": "+91" + id}},
+		})
+	}
 }
 
 func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
@@ -91,6 +128,8 @@ type api struct {
 	push    *push.Service
 	pushes  pushRecorder
 	handler http.Handler
+	// accounts is for what runs on a schedule and not over HTTP.
+	accounts *account.Service
 }
 
 func newAPI(t *testing.T) *api {
@@ -100,22 +139,29 @@ func newAPI(t *testing.T) *api {
 	authRepo := auth.NewRepository(pool)
 	pushes := make(pushRecorder, 100)
 	pushService := push.New(pool, pushes, slog.Default())
-	messagingRepo := messaging.NewRepository(pool, notification.NewNotifier(pushService))
+	notifier := notification.NewNotifier(pushService)
+	messagingRepo := messaging.NewRepository(pool, notifier)
 	photos, err := storage.NewDisk(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	photoRefs := storage.NewRefs("")
 	coachRepo := coach.NewRepository(pool, photoRefs)
-	return &api{t: t, pool: pool, push: pushService, pushes: pushes, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
+	coacheeRepo := coachee.NewRepository(pool)
+	interestRepo := interest.NewRepository(pool, messagingRepo)
+	reviewRepo := review.NewRepository(pool)
+	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
+	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, notifier)
+	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
+		account.NewHandler(accounts),
 		coach.NewHandler(coachRepo, authRepo),
-		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
+		coachee.NewHandler(coacheeRepo, authRepo, photoRefs),
 		media.NewHandler(photos, photoRefs, authRepo),
-		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
-		review.NewHandler(review.NewRepository(pool), authRepo),
+		interest.NewHandler(interestRepo, authRepo),
+		review.NewHandler(reviewRepo, authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
-		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
+		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		notification.NewHandler(pushService, authRepo),
 	)}
 }
@@ -147,8 +193,9 @@ func (a *api) sentPushes() []sentPush {
 
 // user is a signed-in caller. A nil *user makes an anonymous request.
 type user struct {
-	id    uuid.UUID
-	token string
+	id      uuid.UUID
+	clerkID string
+	token   string
 }
 
 type obj = map[string]any
@@ -161,7 +208,7 @@ func (a *api) newUser(roles ...string) *user {
 		`INSERT INTO users (clerk_user_id, phone_number) VALUES ($1, $1) RETURNING id`, clerkID).Scan(&id); err != nil {
 		a.t.Fatal(err)
 	}
-	u := &user{id: id, token: sessionToken(a.t, clerkID)}
+	u := &user{id: id, clerkID: clerkID, token: sessionToken(a.t, clerkID)}
 	for _, role := range roles {
 		a.do(u, "POST", "/me/role", obj{"role": role}, http.StatusOK, nil)
 	}

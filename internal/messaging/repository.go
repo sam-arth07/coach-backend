@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"slices"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -40,6 +41,9 @@ type Notifier interface {
 // who paused new coachees. The client tells it apart by its code.
 var errCoachNotAccepting = apierror.New(http.StatusConflict, "COACH_NOT_ACCEPTING", "this coach is not accepting new coachees right now")
 
+// errAccountDeleted answers a message to someone who deleted their account.
+var errAccountDeleted = apierror.New(http.StatusConflict, "ACCOUNT_DELETED", "this account was deleted, so it can't receive messages")
+
 // ThreadWithNames is the read-model row backing QueryThread: a threads row
 // plus the coach/coachee display names joined in at read time. See dto.go —
 // these names are deliberately never denormalized onto threads.
@@ -53,6 +57,7 @@ type ThreadWithNames struct {
 	UnreadByCoachee    bool
 	CoachName          string
 	CoacheeName        string
+	AccountDeleted     bool
 }
 
 func fromListThreadsAsCoachRow(row sqlcgen.ListThreadsAsCoachRow) ThreadWithNames {
@@ -66,6 +71,7 @@ func fromListThreadsAsCoachRow(row sqlcgen.ListThreadsAsCoachRow) ThreadWithName
 		UnreadByCoachee:    row.UnreadByCoachee,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
+		AccountDeleted:     row.AccountDeleted,
 	}
 }
 
@@ -80,6 +86,7 @@ func fromListThreadsAsCoacheeRow(row sqlcgen.ListThreadsAsCoacheeRow) ThreadWith
 		UnreadByCoachee:    row.UnreadByCoachee,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
+		AccountDeleted:     row.AccountDeleted,
 	}
 }
 
@@ -94,6 +101,7 @@ func fromGetThreadWithNamesByIDRow(row sqlcgen.GetThreadWithNamesByIDRow) Thread
 		UnreadByCoachee:    row.UnreadByCoachee,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
+		AccountDeleted:     row.AccountDeleted,
 	}
 }
 
@@ -222,21 +230,24 @@ func (r *Repository) CoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 // have been derived via participantRole from the caller's session, never taken
 // from the request body. If the sender already used requestID in this thread,
 // it returns that earlier message with created false.
-func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (msg sqlcgen.Message, created bool, err error) {
+func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, senderIsCoach bool, text string, requestID pgtype.UUID) (msg sqlcgen.Message, created bool, err error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return sqlcgen.Message{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	msg, err = r.appendMessage(ctx, tx, threadID, senderIsCoach, text, requestID)
+	if err := refuseDeleted(ctx, r.q.WithTx(tx), thread.CoachUserID, thread.CoacheeUserID); err != nil {
+		return sqlcgen.Message{}, false, err
+	}
+	msg, err = r.appendMessage(ctx, tx, thread.ID, senderIsCoach, text, requestID)
 	if errors.Is(err, errAlreadySent) {
 		// Undo the thread's new preview and unread flag along with it.
 		if err := tx.Rollback(ctx); err != nil {
 			return sqlcgen.Message{}, false, fmt.Errorf("rollback tx: %w", err)
 		}
 		msg, err = r.q.GetMessageByRequestID(ctx, sqlcgen.GetMessageByRequestIDParams{
-			ThreadID: threadID, SenderIsCoach: senderIsCoach, RequestID: requestID,
+			ThreadID: thread.ID, SenderIsCoach: senderIsCoach, RequestID: requestID,
 		})
 		if err != nil {
 			return sqlcgen.Message{}, false, fmt.Errorf("get message by request id: %w", err)
@@ -250,6 +261,19 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 		return sqlcgen.Message{}, false, fmt.Errorf("commit tx: %w", err)
 	}
 	return msg, true, nil
+}
+
+func refuseDeleted(ctx context.Context, qtx *sqlcgen.Queries, coachUserID, coacheeUserID uuid.UUID) error {
+	deleted, err := qtx.LockUsersForMessage(ctx, sqlcgen.LockUsersForMessageParams{
+		CoachUserID: coachUserID, CoacheeUserID: coacheeUserID,
+	})
+	if err != nil {
+		return fmt.Errorf("lock users: %w", err)
+	}
+	if slices.Contains(deleted, true) {
+		return errAccountDeleted
+	}
+	return nil
 }
 
 // errAlreadySent is appendMessage's answer to a request id it has seen before.
@@ -366,6 +390,9 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 	}
 
 	qtx := r.q.WithTx(tx)
+	if err := refuseDeleted(ctx, qtx, coachUserID, coacheeUserID); err != nil {
+		return uuid.UUID{}, false, err
+	}
 
 	threadID, err = qtx.InsertThreadIfNotExists(ctx, sqlcgen.InsertThreadIfNotExistsParams{
 		CoachUserID:   coachUserID,

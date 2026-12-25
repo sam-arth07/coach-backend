@@ -56,6 +56,13 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   coach's "Session confirmed" is what keeps it from lowering their reply rate. A cancellation posts one too. Each locks the
   conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has
   their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
+- `DELETE /me` (`internal/account`) deletes an account. The `users` row stays with `deleted_at` set and nothing
+  personal in it, so the other person keeps the conversation, past sessions and ratings, shown as "Deleted account".
+  Upcoming sessions are cancelled with a chat message. So `ON DELETE CASCADE` on users never fires: a package that
+  stores anything about a person needs an `EraseUser` and a place in the list in `cmd/api/main.go`. Clerk and the
+  photos are deleted right after the transaction and again 15 minutes later by the scheduler, which is also what
+  retries a failure. Until then the session's token gets a 401 `ACCOUNT_DELETED`, which tells the app that a
+  `DELETE /me` whose answer got lost did work. Messaging someone who is gone is a 409 `ACCOUNT_DELETED`; `accountDeleted` on a thread says so upfront.
 - Push notifications: `push/` is a reusable package that knows nothing about Coach (the linter enforces it);
   `internal/notification` decides what is sent. Messaging's `appendMessage` notifies the other side in the same
   transaction, so interests, bookings and cancellations are covered too. To notify about something that isn't a
