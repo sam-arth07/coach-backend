@@ -12,8 +12,8 @@ Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free
 - **Postgres** via [sqlc](https://sqlc.dev) (typed SQL) + `pgx/v5`, migrations via
   [golang-migrate](https://github.com/golang-migrate/migrate)
 - **Clerk** for auth (phone OTP, session JWTs) — this backend never touches SMS/OTP/JWT itself
-- **S3-compatible object storage** (LocalStack locally, Cloudflare R2 or AWS S3 hosted) for
-  media, via presigned uploads
+- **S3-compatible object storage** (Cloudflare R2, AWS S3, ...) for photos, via presigned
+  uploads; a local folder in development
 - **Sentry** (error tracking) and **ConfigCat** (feature flags) — both optional, no-op if
   unconfigured
 
@@ -39,7 +39,7 @@ cp .env.example .env
 
 Edit `.env`:
 - `CLERK_SECRET_KEY` — required, from your Clerk dashboard → API Keys
-- Everything else has a working local default (LocalStack, local Postgres) or is safely blank
+- Everything else has a working local default (local Postgres, photos on disk) or is safely blank
   (Sentry/ConfigCat no-op when unset)
 
 Bring up Postgres and apply migrations:
@@ -60,17 +60,18 @@ go run ./cmd/api
 
 Health check: `curl http://localhost:8080/healthz` → `{"status":"ok"}`
 
-### Fully offline media testing (optional)
+### Photos
 
-By default `.env` points `S3_ENDPOINT` at `localhost:4566`, which is nothing until you start
-LocalStack:
+With `S3_BUCKET` blank, a local API keeps photos in `data/media` and serves them itself. Nothing
+else to run, and uploads work from the Android emulator and the iOS simulator.
 
-```
-docker compose --profile storage up -d localstack
-```
+If your `.env` is older than this and still has `S3_BUCKET=coach-media-dev`, blank that line.
+Otherwise uploads go to LocalStack at `localhost:4566`, which has to be running and which the
+Android emulator can't reach under that name.
 
-If you'd rather not run LocalStack locally, point `S3_ENDPOINT` at your hosted LocalStack
-instance instead (app.localstack.cloud) — same client code, just a different endpoint.
+To exercise the S3 code path, start LocalStack with
+`docker compose --profile storage up -d localstack`, or use any S3-compatible bucket, and fill in
+the `S3_*` values.
 
 ### Running tests
 
@@ -101,9 +102,14 @@ branches. Nothing here costs money at this scale.
 2. Create an API token with R2 read/write access → gives you `S3_ACCESS_KEY_ID` /
    `S3_SECRET_ACCESS_KEY`.
 3. `S3_ENDPOINT` is your R2 account's S3-compatible endpoint
-   (`https://<account-id>.r2.cloudflarestorage.com`), `S3_FORCE_PATH_STYLE=false`.
-4. If you put a public bucket/custom domain or CDN in front of it, set `S3_PUBLIC_BASE_URL` so
-   media refs resolve to direct URLs instead of presigned GETs.
+   (`https://<account-id>.r2.cloudflarestorage.com`), `S3_REGION=auto`,
+   `S3_FORCE_PATH_STYLE=false`.
+4. Give the bucket a public address (custom domain or CDN) and set `S3_PUBLIC_BASE_URL` to it, so
+   the app loads photos from there. Without it every photo goes through this API first. The
+   database stores only photo keys, so this can change at any time.
+
+Until a bucket is set, the hosted API runs normally but answers photo uploads with
+503 `PHOTO_STORAGE_UNAVAILABLE`, which also stops new users at the app's selfie step.
 
 ### 3. Compute — Render
 

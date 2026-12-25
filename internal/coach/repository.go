@@ -11,15 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
 )
 
 type Repository struct {
 	q    *sqlcgen.Queries
 	pool *pgxpool.Pool
+	refs storage.Refs
 }
 
-func NewRepository(pool *pgxpool.Pool) *Repository {
-	return &Repository{q: sqlcgen.New(pool), pool: pool}
+func NewRepository(pool *pgxpool.Pool, refs storage.Refs) *Repository {
+	return &Repository{q: sqlcgen.New(pool), pool: pool, refs: refs}
 }
 
 // coreFields is the shared scalar shape behind every discovery query
@@ -243,7 +245,9 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 
 	mediaByCoach := map[uuid.UUID][]string{}
 	for _, m := range media {
-		mediaByCoach[m.CoachUserID] = append(mediaByCoach[m.CoachUserID], m.MediaRef)
+		if url, ok := r.refs.URL(m.MediaRef); ok {
+			mediaByCoach[m.CoachUserID] = append(mediaByCoach[m.CoachUserID], url)
+		}
 	}
 	certsByCoach := map[uuid.UUID][]Certification{}
 	for _, c := range certs {
@@ -283,7 +287,7 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 		out = append(out, Coach{
 			ID:                 core.UserID.String(),
 			Name:               core.Name,
-			PhotoURL:           core.PhotoRef,
+			PhotoURL:           r.refs.OptionalURL(core.PhotoRef),
 			PhotoGallery:       nonNilStrings(mediaByCoach[core.UserID]),
 			CategoryIDs:        nonNilStrings(catsByCoach[core.UserID]),
 			Subcategory:        core.Subcategory,
@@ -345,7 +349,9 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 
 	galleryRefs := make([]string, 0, len(media))
 	for _, m := range media {
-		galleryRefs = append(galleryRefs, m.MediaRef)
+		if url, ok := r.refs.URL(m.MediaRef); ok {
+			galleryRefs = append(galleryRefs, url)
+		}
 	}
 	certifications := make([]Certification, 0, len(certs))
 	for _, c := range certs {
@@ -366,7 +372,7 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 
 	return CoachProfile{
 		Name:               row.Name,
-		PhotoRef:           row.PhotoRef,
+		PhotoRef:           r.refs.OptionalURL(row.PhotoRef),
 		GalleryRefs:        galleryRefs,
 		Bio:                row.Bio,
 		CategoryIDs:        categoryIDs,
@@ -387,8 +393,20 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 
 // UpsertCoachProfile writes coach_profiles plus every child table in one
 // transaction: replace-all-on-update (delete then reinsert) rather than
-// diffing, per CLAUDE.md's stated convention at this scale.
+// diffing, per CLAUDE.md's stated convention at this scale. Returns a
+// validation error for a photo the coach didn't upload.
 func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, profile coachProfileUpdate) error {
+	photoKey, err := r.refs.ClaimOptional(userID, profile.PhotoRef)
+	if err != nil {
+		return err
+	}
+	galleryKeys := make([]string, len(profile.GalleryRefs))
+	for i, ref := range profile.GalleryRefs {
+		if galleryKeys[i], err = r.refs.Claim(userID, ref); err != nil {
+			return err
+		}
+	}
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -403,7 +421,7 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 	if _, err := qtx.UpsertCoachProfile(ctx, sqlcgen.UpsertCoachProfileParams{
 		UserID:          userID,
 		Name:            profile.Name,
-		PhotoRef:        profile.PhotoRef,
+		PhotoRef:        photoKey,
 		Bio:             profile.Bio,
 		Subcategory:     trimToNil(derefString(profile.Subcategory.Value)),
 		DeliveryMode:    trimToNil(derefString(profile.DeliveryMode.Value)),
@@ -432,9 +450,9 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 	if err := qtx.DeleteCoachMedia(ctx, userID); err != nil {
 		return fmt.Errorf("delete media: %w", err)
 	}
-	for i, ref := range profile.GalleryRefs {
+	for i, key := range galleryKeys {
 		if err := qtx.InsertCoachMedia(ctx, sqlcgen.InsertCoachMediaParams{
-			CoachUserID: userID, MediaRef: ref, Position: int32(i),
+			CoachUserID: userID, MediaRef: key, Position: int32(i),
 		}); err != nil {
 			return fmt.Errorf("insert media: %w", err)
 		}

@@ -12,6 +12,7 @@ import (
 	"coach-backend/internal/auth"
 	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
 )
 
 // profileRepository is the subset of *Repository the handler depends on.
@@ -25,10 +26,11 @@ type profileRepository interface {
 type Handler struct {
 	repo     profileRepository
 	authRepo *auth.Repository
+	refs     storage.Refs
 }
 
-func NewHandler(repo *Repository, authRepo *auth.Repository) *Handler {
-	return &Handler{repo: repo, authRepo: authRepo}
+func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs) *Handler {
+	return &Handler{repo: repo, authRepo: authRepo, refs: refs}
 }
 
 // CoacheeProfile is the wire DTO — guide §3: "deliberately sparse". No id
@@ -73,7 +75,7 @@ func (h *Handler) fetchProfile(ctx context.Context, u auth.User) (CoacheeProfile
 	if err != nil {
 		return CoacheeProfile{}, err
 	}
-	return toDTO(row), nil
+	return h.toDTO(row), nil
 }
 
 type putProfileRequest struct {
@@ -108,20 +110,24 @@ func (h *Handler) saveProfile(ctx context.Context, u auth.User, req putProfileRe
 		return CoacheeProfile{}, apierror.Forbidden("coachee role required")
 	}
 
+	photoKey, err := h.refs.ClaimOptional(u.ID, req.PhotoRef)
+	if err != nil {
+		return CoacheeProfile{}, err
+	}
 	row, err := h.repo.UpsertProfile(ctx, sqlcgen.UpsertCoacheeProfileParams{
 		UserID:   u.ID,
 		Name:     req.Name,
-		PhotoRef: req.PhotoRef,
+		PhotoRef: photoKey,
 		Location: req.Location,
 	})
 	if err != nil {
 		return CoacheeProfile{}, err
 	}
-	return toDTO(row), nil
+	return h.toDTO(row), nil
 }
 
-func toDTO(row sqlcgen.CoacheeProfile) CoacheeProfile {
-	return CoacheeProfile{Name: row.Name, PhotoRef: row.PhotoRef, Location: row.Location}
+func (h *Handler) toDTO(row sqlcgen.CoacheeProfile) CoacheeProfile {
+	return CoacheeProfile{Name: row.Name, PhotoRef: h.refs.OptionalURL(row.PhotoRef), Location: row.Location}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

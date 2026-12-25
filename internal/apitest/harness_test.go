@@ -29,9 +29,11 @@ import (
 	"coach-backend/internal/coach"
 	"coach-backend/internal/coachee"
 	"coach-backend/internal/interest"
+	"coach-backend/internal/media"
 	"coach-backend/internal/messaging"
 	"coach-backend/internal/platform/db/dbtest"
 	"coach-backend/internal/platform/httpserver"
+	"coach-backend/internal/platform/storage"
 	"coach-backend/internal/review"
 )
 
@@ -91,13 +93,19 @@ func newAPI(t *testing.T) *api {
 	pool := dbtest.New(t)
 	authRepo := auth.NewRepository(pool)
 	messagingRepo := messaging.NewRepository(pool)
+	photos, err := storage.NewDisk(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	photoRefs := storage.NewRefs("")
 	if _, err := pool.Exec(context.Background(), `INSERT INTO categories (id, name) VALUES ('music', 'Music')`); err != nil {
 		t.Fatal(err)
 	}
 	return &api{t: t, pool: pool, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
-		coach.NewHandler(coach.NewRepository(pool), authRepo),
-		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
+		coach.NewHandler(coach.NewRepository(pool, photoRefs), authRepo),
+		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
+		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
