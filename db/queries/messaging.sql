@@ -7,7 +7,7 @@ FROM threads t
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coach_user_id = $1
-ORDER BY t.last_message_at DESC
+ORDER BY t.last_message_at DESC, t.id
 LIMIT $2 OFFSET $3;
 
 -- name: CountThreadsAsCoach :one
@@ -22,7 +22,7 @@ FROM threads t
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coachee_user_id = $1
-ORDER BY t.last_message_at DESC
+ORDER BY t.last_message_at DESC, t.id
 LIMIT $2 OFFSET $3;
 
 -- name: CountThreadsAsCoachee :one
@@ -50,36 +50,40 @@ VALUES ($1, $2)
 ON CONFLICT (coach_user_id, coachee_user_id) DO NOTHING
 RETURNING id;
 
--- name: UpdateThreadAfterMessage :exec
+-- name: MarkThreadMessaged :exec
+-- Run this before InsertMessage in the same transaction. It locks the thread
+-- row, so messages in one thread commit in seq order. Without that, a reader
+-- could see seq 5, move its cursor past it, and never be given a late seq 4.
+--
+-- Only the other side becomes unread. The sender's own flag stays as it was:
+-- a message may have arrived that they haven't been shown yet.
 UPDATE threads
-SET last_message_preview = $2,
+SET last_message_preview = sqlc.arg('preview'),
     last_message_at = now(),
-    unread_by_coach = $3,
-    unread_by_coachee = $4
-WHERE id = $1;
-
--- name: UpdateThreadAfterOutreach :exec
--- For a coachee message sent from outside the open conversation (send
--- interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
--- unread_by_coachee alone: they may still have a coach reply they haven't seen.
-UPDATE threads
-SET last_message_preview = $2,
-    last_message_at = now(),
-    unread_by_coach = true
-WHERE id = $1;
+    unread_by_coach = unread_by_coach OR NOT sqlc.arg('sender_is_coach')::boolean,
+    unread_by_coachee = unread_by_coachee OR sqlc.arg('sender_is_coach')::boolean
+WHERE id = sqlc.arg('id');
 
 -- name: MarkThreadReadByCoach :exec
-UPDATE threads SET unread_by_coach = false WHERE id = $1;
+-- Open chats call this every few seconds, so it writes only on a change.
+UPDATE threads SET unread_by_coach = false WHERE id = $1 AND unread_by_coach;
 
 -- name: MarkThreadReadByCoachee :exec
-UPDATE threads SET unread_by_coachee = false WHERE id = $1;
+UPDATE threads SET unread_by_coachee = false WHERE id = $1 AND unread_by_coachee;
 
 -- name: ListMessagesByThread :many
-SELECT * FROM messages WHERE thread_id = $1 ORDER BY sent_at ASC;
+SELECT * FROM messages WHERE thread_id = $1 ORDER BY seq;
+
+-- name: ListMessagesAfter :many
+SELECT * FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq;
+
+-- name: GetMessageSeq :one
+SELECT seq FROM messages WHERE thread_id = $1 AND id = $2;
 
 -- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text)
-VALUES ($1, $2, $3)
+-- clock_timestamp(), not now(): the transaction may have waited for the lock.
+INSERT INTO messages (thread_id, sender_is_coach, text, sent_at)
+VALUES ($1, $2, $3, clock_timestamp())
 RETURNING *;
 
 -- name: HasCoachReply :one

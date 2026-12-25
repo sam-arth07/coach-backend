@@ -1,0 +1,167 @@
+package apitest
+
+import (
+	"context"
+	"fmt"
+	"net/http"
+	"slices"
+	"sync"
+	"testing"
+
+	"github.com/google/uuid"
+
+	"coach-backend/internal/messaging"
+	"coach-backend/internal/platform/db/dbtest"
+)
+
+func (a *api) messagesAfter(u *user, threadID, after string) []messaging.QueryMessage {
+	a.t.Helper()
+	var msgs []messaging.QueryMessage
+	a.do(u, "GET", "/threads/"+threadID+"/messages?after="+after, nil, http.StatusOK, &msgs)
+	return msgs
+}
+
+func (a *api) send(u *user, threadID, text string) (m messaging.QueryMessage) {
+	a.t.Helper()
+	a.do(u, "POST", "/threads/"+threadID+"/messages", obj{"text": text}, http.StatusCreated, &m)
+	return m
+}
+
+func (a *api) newThread(learner, c *user) (th messaging.QueryThread) {
+	a.t.Helper()
+	a.do(learner, "POST", "/threads", obj{"coachId": c.id, "firstMessage": "hi"}, http.StatusCreated, &th)
+	return th
+}
+
+func TestOpenChatFetchesOnlyNewMessages(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	own := a.send(learner, th.ID, "are you there?")
+
+	if got := a.messagesAfter(learner, th.ID, own.ID); len(got) != 0 {
+		t.Fatalf("nothing new, but got %+v", got)
+	}
+	a.send(c, th.ID, "yes")
+	if sent := a.threads(learner, "coachee"); !sent[0].Unread {
+		t.Error("the coach's reply isn't flagged as unread")
+	}
+	if got := a.messagesAfter(learner, th.ID, own.ID); len(got) != 1 || got[0].Text != "yes" || !got[0].SenderIsCoach {
+		t.Fatalf("messages after %q = %+v, want only the reply", own.Text, got)
+	}
+	if sent := a.threads(learner, "coachee"); sent[0].Unread {
+		t.Error("the reply was fetched in the open chat but is still unread")
+	}
+
+	other := a.newThread(a.newLearner("Meera"), c)
+	foreign := a.send(c, other.ID, "for Meera")
+	for _, bad := range []string{"nonsense", uuid.NewString(), foreign.ID} {
+		a.do(learner, "GET", "/threads/"+th.ID+"/messages?after="+bad, nil, http.StatusUnprocessableEntity, nil)
+	}
+}
+
+// Sending isn't reading: a reply that crossed with the sender's own message
+// hasn't been shown to them yet.
+func TestSendingKeepsUnseenReplyUnread(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+
+	a.send(c, th.ID, "reply")
+	a.send(learner, th.ID, "crossed with it")
+
+	if sent := a.threads(learner, "coachee"); !sent[0].Unread {
+		t.Error("the learner's own message cleared the coach's unseen reply")
+	}
+	if inbox := a.threads(c, "coach"); !inbox[0].Unread {
+		t.Error("the learner's message isn't flagged for the coach")
+	}
+}
+
+// A reader that polls with a cursor while both sides write must end up with
+// every message exactly once, in the order everyone else sees.
+func TestPollingNeverSkipsConcurrentMessages(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+
+	const perWriter = 25
+	writers := []*user{c, learner, c, learner}
+	var wg sync.WaitGroup
+	for w, u := range writers {
+		wg.Go(func() {
+			for i := range perWriter {
+				if w := a.request(u, "POST", "/threads/"+th.ID+"/messages", obj{"text": fmt.Sprintf("%d-%d", w, i)}); w.Code != http.StatusCreated {
+					t.Errorf("send: status = %d, body = %s", w.Code, w.Body)
+				}
+			}
+		})
+	}
+	done := make(chan struct{})
+	go func() { wg.Wait(); close(done) }()
+
+	var polled []string
+	cursor := ""
+	poll := func() {
+		for _, m := range a.messagesAfter(learner, th.ID, cursor) {
+			polled = append(polled, m.Text)
+			cursor = m.ID
+		}
+	}
+	for writing := true; writing; {
+		select {
+		case <-done:
+			writing = false
+		default:
+		}
+		poll()
+	}
+
+	if want := a.messages(c, th.ID); len(want) != 1+len(writers)*perWriter || !slices.Equal(polled, want) {
+		t.Errorf("polled %d messages %q\nwant %d %q", len(polled), polled, len(want), want)
+	}
+}
+
+// Migration 12 must number the messages a database already holds, and go on from there.
+func TestMessageOrderMigrationNumbersExistingMessages(t *testing.T) {
+	t.Parallel()
+	const target = "000012_message_order"
+	pool := dbtest.NewEmpty(t)
+	for _, name := range dbtest.Migrations(t) {
+		if name == target {
+			break
+		}
+		dbtest.Apply(t, pool, name+".up.sql")
+	}
+	ctx := context.Background()
+	exec := func(sql string) {
+		t.Helper()
+		if _, err := pool.Exec(ctx, sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	exec(`
+		INSERT INTO users (id, clerk_user_id, phone_number) VALUES
+			('00000000-0000-0000-0000-000000000001', 'coach', '1'),
+			('00000000-0000-0000-0000-000000000002', 'learner', '2');
+		INSERT INTO coach_profiles (user_id) VALUES ('00000000-0000-0000-0000-000000000001');
+		INSERT INTO threads (id, coach_user_id, coachee_user_id) VALUES
+			('00000000-0000-0000-0000-000000000003', '00000000-0000-0000-0000-000000000001', '00000000-0000-0000-0000-000000000002');
+		INSERT INTO messages (thread_id, sender_is_coach, text, sent_at) VALUES
+			('00000000-0000-0000-0000-000000000003', true, 'second', now() - interval '1 day'),
+			('00000000-0000-0000-0000-000000000003', false, 'first', now() - interval '2 days');`)
+	insertThird := `INSERT INTO messages (thread_id, sender_is_coach, text) VALUES ('00000000-0000-0000-0000-000000000003', false, 'third')`
+
+	dbtest.Apply(t, pool, target+".up.sql")
+	exec(insertThird)
+
+	var texts []string
+	if err := pool.QueryRow(ctx, `SELECT array_agg(text ORDER BY seq) FROM messages`).Scan(&texts); err != nil {
+		t.Fatal(err)
+	}
+	if !slices.Equal(texts, []string{"first", "second", "third"}) {
+		t.Errorf("order = %q", texts)
+	}
+	dbtest.Apply(t, pool, target+".down.sql")
+	exec(insertThird)
+}

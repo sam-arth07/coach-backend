@@ -54,13 +54,3 @@ func unreadForViewer(unreadByCoach, unreadByCoachee, asCoach bool) bool {
 	}
 	return unreadByCoachee
 }
-
-// unreadFlagsAfterMessage computes both unread columns after a new message
-// is inserted: the sender's own side is (trivially) caught up, the other
-// party now has something new to read.
-func unreadFlagsAfterMessage(senderIsCoach bool) (unreadByCoach, unreadByCoachee bool) {
-	if senderIsCoach {
-		return false, true
-	}
-	return true, false
-}
