@@ -125,7 +125,7 @@ All accounts are free-tier / GitHub Student Pack — **nothing paid for in this 
 | Clerk | Auth (phone OTP, session JWTs) | Yes — `internal/auth` |
 | Neon | Postgres (hosted preprod/prod) | Yes — just `DATABASE_URL` |
 | (none) | Photos in local dev | `storage.Disk`, a folder on disk, when `S3_BUCKET` is blank and `APP_ENV=local` |
-| Cloudflare R2 / AWS S3 | S3-compatible storage, hosted | Yes — same client, different `S3_ENDPOINT` |
+| Neon Object Storage | Photos, hosted (S3-compatible, no payment card) | Yes — any S3-compatible service works, only the `S3_*` values change |
 | Sentry | Error tracking | Yes — no-ops if `SENTRY_DSN` unset |
 | ConfigCat | Feature flags | Yes — `internal/platform/featureflag`, no-ops if `CONFIGCAT_SDK_KEY` unset |
 | MSG91 | Future non-auth SMS (e.g. lead notifications) | **No** — key is reserved/documented only, Clerk owns all OTP delivery in v1 |

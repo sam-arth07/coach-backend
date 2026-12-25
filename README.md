@@ -12,7 +12,7 @@ Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free
 - **Postgres** via [sqlc](https://sqlc.dev) (typed SQL) + `pgx/v5`, migrations via
   [golang-migrate](https://github.com/golang-migrate/migrate)
 - **Clerk** for auth (phone OTP, session JWTs) — this backend never touches SMS/OTP/JWT itself
-- **S3-compatible object storage** (Cloudflare R2, AWS S3, ...) for photos, via presigned
+- **S3-compatible object storage** (Neon, Cloudflare R2, ...) for photos, via presigned
   uploads; a local folder in development
 - **Sentry** (error tracking) and **ConfigCat** (feature flags) — both optional, no-op if
   unconfigured
@@ -87,7 +87,7 @@ dev data isn't touched. Without `TEST_DATABASE_URL` they are skipped and only th
 ## Hosted setup
 
 One hosted environment for now, `coach-api-preprod`, deployed from `master` once its checks pass.
-Prod is the same setup again when there are real users: its own Neon project, bucket and Clerk
+Prod is the same setup again when there are real users: its own Neon project and Clerk
 production keys, and a second service in `render.yaml`. Nothing here costs money at this scale.
 
 ### 1. Database (Neon)
@@ -103,16 +103,19 @@ Rolling back to an older build is fine; it leaves a newer database alone. That o
 migration keeps the previous version running, so drop or rename a column one deploy after the code
 stops using it.
 
-### 2. Photos (Cloudflare R2, or any S3-compatible service)
+### 2. Photos (Neon Object Storage)
 
-1. Create the bucket named in `render.yaml` (free up to 10 GB, no egress fee).
-2. Create an R2 API token with **Object Read & Write** on that bucket only. It gives you
-   `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` and `S3_ENDPOINT`
-   (`https://<account-id>.r2.cloudflarestorage.com`).
-3. Later, give the bucket a custom domain and set `S3_PUBLIC_BASE_URL` to it, so the app loads
-   photos from there. Until then every photo goes through this API first. The `r2.dev` address is
-   rate limited and not meant for this. The database stores only photo keys, so this can change at
-   any time.
+Neon has S3-compatible storage in the same project, free up to 5 GB and without a payment card.
+
+1. Create a private bucket with the name in `render.yaml`, on the project's main branch.
+2. Create a credential with `storage:read` and `storage:write`. It gives you `S3_ENDPOINT`,
+   `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (Neon shows them with an `AWS_` prefix).
+
+Photo downloads and database traffic share the free plan's 5 GB of transfer a month. Past it Neon
+suspends the project until the next month rather than charging. If that gets close, any other
+S3-compatible service works: change the `S3_*` values and copy the files over, since the database
+stores only photo keys. With a public address or CDN in front of the bucket, set
+`S3_PUBLIC_BASE_URL` so photos stop going through this API first.
 
 With `S3_BUCKET` blank, the hosted API runs normally but answers photo uploads with
 503 `PHOTO_STORAGE_UNAVAILABLE`, which also stops new users at the app's selfie step.

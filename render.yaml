@@ -1,7 +1,7 @@
 # Render Blueprint: https://render.com/docs/blueprint-spec
 #
-# The hosted test environment, deployed from master. The database is on Neon
-# and photos are in Cloudflare R2. Render asks for the `sync: false` values when
+# The hosted test environment, deployed from master. The database and
+# photos are both on Neon, so nothing here needs a payment card. Render asks for the `sync: false` values when
 # it first creates the service; they never belong in this file. See README.md,
 # "Hosted setup".
 
@@ -29,9 +29,9 @@ services:
       - key: S3_BUCKET
         value: coach-photos-preprod
       - key: S3_REGION
-        value: auto
+        value: aws-ap-southeast-1
       - key: S3_FORCE_PATH_STYLE
-        value: "false"
+        value: "true" # the only style Neon supports
       - key: S3_ENDPOINT
         sync: false
       - key: S3_ACCESS_KEY_ID
