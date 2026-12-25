@@ -17,9 +17,10 @@ type Querier interface {
 	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
-	// One row per coach that a learner has written to: in how many conversations,
-	// and in how many of those the coach answered. Other coaches don't appear here
-	// (see internal/jobs, which skips writing a responsiveness_stats row for them).
+	// One row per coach that has at least one thread: total distinct threads,
+	// and how many of those threads contain at least one coach-sent message.
+	// Coaches with zero threads simply don't appear here (see internal/jobs,
+	// which skips writing a responsiveness_stats row for them entirely).
 	ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error)
 	CountBookingsAsCoach(ctx context.Context, arg CountBookingsAsCoachParams) (int64, error)
 	CountBookingsAsCoachee(ctx context.Context, arg CountBookingsAsCoacheeParams) (int64, error)
@@ -85,7 +86,8 @@ type Querier interface {
 	// row) — internal/interest does not own coach_profiles, it only reads it.
 	// See CLAUDE.md "Ownership boundary example".
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
-	// The coach home's numbers in one read.
+	// The coach home's numbers in one read. A thread counts as replied once the
+	// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
 	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error)

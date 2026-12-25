@@ -23,9 +23,10 @@ import (
 // transaction, so nobody has to open the sessions list to notice a change.
 // Implemented by internal/messaging.
 type Inbox interface {
-	// AddAutomaticMessage from a coachee also starts the conversation if there
-	// is none, and refuses to when the coach paused new coachees.
-	AddAutomaticMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, senderIsCoach bool, text string) error
+	// AddCoacheeMessage also starts the conversation if there is none, and
+	// refuses to when the coach paused new coachees.
+	AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
+	AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
 }
 
 // SessionDays keeps the days on the coach's public profile the same as the
@@ -208,7 +209,7 @@ type request struct {
 	requestID          *uuid.UUID
 }
 
-// Create books a session and tells the coach in the chat, in one transaction.
+// Create books a session and tells both sides in the chat, in one transaction.
 // The coach doesn't have to accept it, but can cancel it. Repeating a requestID returns
 // the booking it already made, with created false.
 func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.BookingDetail, created bool, err error) {
@@ -234,13 +235,14 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 
 	var id uuid.UUID
 	err = r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		text := "Session booked: " + sessionTime(req.startsAt, s.loc) + modeLabel(mode)
+		when := sessionTime(req.startsAt, s.loc) + modeLabel(mode)
+		text := "Session booked: " + when
 		if req.note != "" {
 			text += "\n" + req.note
 		}
 		// First, because it locks the pair's conversation. The two checks after
 		// it then can't be passed twice by requests sent at the same moment.
-		if err := r.inbox.AddAutomaticMessage(ctx, tx, req.coachID, req.coacheeID, false, text); err != nil {
+		if err := r.inbox.AddCoacheeMessage(ctx, tx, req.coachID, req.coacheeID, text); err != nil {
 			return fmt.Errorf("tell the coach: %w", err)
 		}
 		if existing, err := r.findByRequestID(ctx, q, req); err != nil {
@@ -270,6 +272,11 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		}
 		if err != nil {
 			return fmt.Errorf("insert booking: %w", err)
+		}
+		// From the coach's side, so the learner gets it as a message, and the
+		// conversation counts as answered in the coach's reply rate.
+		if err := r.inbox.AddCoachMessage(ctx, tx, req.coachID, req.coacheeID, "Session confirmed: "+when); err != nil {
+			return fmt.Errorf("tell the coachee: %w", err)
 		}
 		return nil
 	})
@@ -371,7 +378,11 @@ func (r *Repository) Cancel(ctx context.Context, b sqlcgen.BookingDetail, byCoac
 	err := r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		// The conversation is locked before the booking here and in Create, so
 		// the two can't wait for each other.
-		if err := r.inbox.AddAutomaticMessage(ctx, tx, b.CoachUserID, b.CoacheeUserID, byCoach, text); err != nil {
+		tell := r.inbox.AddCoacheeMessage
+		if byCoach {
+			tell = r.inbox.AddCoachMessage
+		}
+		if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
 			return fmt.Errorf("tell the other side: %w", err)
 		}
 		changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})

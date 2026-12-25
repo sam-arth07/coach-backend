@@ -52,8 +52,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   lists the free times of the next 14 days, `POST /bookings` books one right away. The coach
   doesn't have to accept it (Samarth's choice), and either side can cancel before it starts.
   The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
-  `booking_details` view, so read bookings through it. Every change also posts a chat
-  message, marked `automatic` so that it doesn't count towards the coach's reply rate (`thread_replies` view), and locks the
+  `booking_details` view, so read bookings through it. A booking posts a chat message from each side; the
+  coach's "Session confirmed" is what keeps it from lowering their reply rate. A cancellation posts one too. Each locks the
   conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has
   their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).

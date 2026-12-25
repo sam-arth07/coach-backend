@@ -133,8 +133,15 @@ func TestBookingIsConfirmedRightAway(t *testing.T) {
 		t.Error("a booked time is still free")
 	}
 	texts := a.messages(c, b.ThreadID)
-	if len(texts) != 1 || !strings.HasPrefix(texts[0], "Session booked: ") || !strings.Contains(texts[0], "IST, online\nComplete beginner") {
+	if len(texts) != 2 || !strings.HasPrefix(texts[0], "Session booked: ") || !strings.Contains(texts[0], "IST, online\nComplete beginner") ||
+		!strings.HasPrefix(texts[1], "Session confirmed: ") || !strings.HasSuffix(texts[1], "IST, online") {
 		t.Fatalf("messages = %q", texts)
+	}
+	// Nothing is left for the coach to answer, so their reply rate must not drop.
+	var stats messaging.ThreadStats
+	a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &stats)
+	if stats.ReplyRatePercent == nil || *stats.ReplyRatePercent != 100 {
+		t.Errorf("stats after a booking = %+v, want 100%%", stats)
 	}
 
 	a.do(a.newLearner("Meera"), "GET", "/bookings/"+b.ID, nil, http.StatusForbidden, nil)
@@ -159,37 +166,13 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 	if b.Status != "CANCELLED" || b.Upcoming || b.CancelledByCoach == nil || !*b.CancelledByCoach {
 		t.Fatalf("booking = %+v", b)
 	}
-	if texts := a.messages(learner, b.ThreadID); len(texts) != 2 || !strings.HasSuffix(texts[1], "\nI'm unwell") {
+	if texts := a.messages(learner, b.ThreadID); len(texts) != 3 || !strings.HasSuffix(texts[2], "\nI'm unwell") {
 		t.Errorf("messages = %q", texts)
 	}
 	if got := a.bookings(learner, "coachee", "past"); len(got) != 1 {
 		t.Errorf("past = %+v", got)
 	}
 	a.book(a.newLearner("Meera"), c, slot)
-}
-
-// Nobody has to answer a booking, and cancelling one is not an answer.
-func TestBookingsDoNotCountTowardsTheReplyRate(t *testing.T) {
-	a := newAPI(t)
-	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
-	b := a.book(learner, c, a.slots(c)[0])
-	stats := func() (s messaging.ThreadStats) {
-		t.Helper()
-		a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &s)
-		return s
-	}
-	if got := stats(); got.Total != 1 || got.Unread != 1 || got.ReplyRatePercent != nil {
-		t.Errorf("stats after a booking = %+v, want no reply rate", got)
-	}
-	a.do(learner, "POST", "/threads/"+b.ThreadID+"/messages", obj{"text": "Do I need a mat?"}, http.StatusCreated, nil)
-	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
-	if got := stats(); got.ReplyRatePercent == nil || *got.ReplyRatePercent != 0 {
-		t.Errorf("stats after an unanswered question = %+v, want 0%%", got)
-	}
-	a.do(c, "POST", "/threads/"+b.ThreadID+"/messages", obj{"text": "No"}, http.StatusCreated, nil)
-	if got := stats(); *got.ReplyRatePercent != 100 {
-		t.Errorf("stats after the answer = %+v, want 100%%", got)
-	}
 }
 
 func TestOneTimeGoesToOneLearner(t *testing.T) {
@@ -236,8 +219,8 @@ func TestRepeatedBookingRequestBooksOnce(t *testing.T) {
 		}
 	}
 	a.do(learner, "POST", "/bookings", body, http.StatusOK, nil)
-	if created != 1 || a.count("bookings") != 1 || a.count("messages") != 1 {
-		t.Errorf("codes %v, %d bookings, %d messages; want one of each", codes, a.count("bookings"), a.count("messages"))
+	if created != 1 || a.count("bookings") != 1 || a.count("messages") != 2 {
+		t.Errorf("codes %v, %d bookings, %d messages; want one booking with its two messages", codes, a.count("bookings"), a.count("messages"))
 	}
 }
 

@@ -12,10 +12,17 @@ import (
 )
 
 const computeCoachReplyRates = `-- name: ComputeCoachReplyRates :many
-SELECT coach_user_id, count(*) AS total_threads, count(*) FILTER (WHERE replied) AS replied_threads
-FROM thread_replies
-WHERE asked
-GROUP BY coach_user_id
+SELECT
+    t.coach_user_id AS coach_user_id,
+    COUNT(DISTINCT t.id) AS total_threads,
+    COUNT(DISTINCT t.id) FILTER (
+        WHERE EXISTS (
+            SELECT 1 FROM messages m
+            WHERE m.thread_id = t.id AND m.sender_is_coach = true
+        )
+    ) AS replied_threads
+FROM threads t
+GROUP BY t.coach_user_id
 `
 
 type ComputeCoachReplyRatesRow struct {
@@ -24,9 +31,10 @@ type ComputeCoachReplyRatesRow struct {
 	RepliedThreads int64     `json:"replied_threads"`
 }
 
-// One row per coach that a learner has written to: in how many conversations,
-// and in how many of those the coach answered. Other coaches don't appear here
-// (see internal/jobs, which skips writing a responsiveness_stats row for them).
+// One row per coach that has at least one thread: total distinct threads,
+// and how many of those threads contain at least one coach-sent message.
+// Coaches with zero threads simply don't appear here (see internal/jobs,
+// which skips writing a responsiveness_stats row for them entirely).
 func (q *Queries) ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error) {
 	rows, err := q.db.Query(ctx, computeCoachReplyRates)
 	if err != nil {

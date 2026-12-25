@@ -222,7 +222,7 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 	}
 	defer tx.Rollback(ctx)
 
-	msg, err = appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text, requestID, false)
+	msg, err = appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text, requestID)
 	if errors.Is(err, errAlreadySent) {
 		// Undo the thread's new preview and unread flag along with it.
 		if err := tx.Rollback(ctx); err != nil {
@@ -252,7 +252,7 @@ var errAlreadySent = errors.New("message was already sent")
 // appendMessage is the only way a message gets into a thread. qtx must be in a
 // transaction: updating the thread first is what keeps messages in order, see
 // MarkThreadMessaged in the queries.
-func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID, automatic bool) (sqlcgen.Message, error) {
+func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (sqlcgen.Message, error) {
 	if err := qtx.MarkThreadMessaged(ctx, sqlcgen.MarkThreadMessagedParams{
 		ID:            threadID,
 		Preview:       truncatePreview(text),
@@ -265,7 +265,6 @@ func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID
 		SenderIsCoach: senderIsCoach,
 		Text:          text,
 		RequestID:     requestID,
-		Automatic:     automatic,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sqlcgen.Message{}, errAlreadySent
@@ -303,7 +302,7 @@ func (r *Repository) CreateOrAppendThread(ctx context.Context, coachUserID, coac
 	}
 	defer tx.Rollback(ctx)
 
-	id, created, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text, false)
+	id, created, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text)
 	if err != nil {
 		return CreateThreadResult{}, err
 	}
@@ -323,18 +322,13 @@ func (r *Repository) CreateOrAppendThread(ctx context.Context, coachUserID, coac
 // caller's transaction, so the caller's row and the message commit together or
 // not at all, while the thread rules stay here.
 func (r *Repository) AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error {
-	_, _, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text, false)
+	_, _, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text)
 	return err
 }
 
-// AddAutomaticMessage is AddCoacheeMessage for text that the app writes about
-// something either side did. It doesn't count towards the coach's reply rate.
-// A coach never starts a conversation, so for one the pair must have one.
-func (r *Repository) AddAutomaticMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, senderIsCoach bool, text string) error {
-	if !senderIsCoach {
-		_, _, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text, true)
-		return err
-	}
+// AddCoachMessage is AddCoacheeMessage for the coach's side. A coach never
+// starts a conversation, so the pair must already have one.
+func (r *Repository) AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error {
 	qtx := r.q.WithTx(tx)
 	threadID, err := qtx.GetThreadIDByCoachAndCoachee(ctx, sqlcgen.GetThreadIDByCoachAndCoacheeParams{
 		CoachUserID:   coachUserID,
@@ -343,7 +337,7 @@ func (r *Repository) AddAutomaticMessage(ctx context.Context, tx pgx.Tx, coachUs
 	if err != nil {
 		return fmt.Errorf("find thread: %w", err)
 	}
-	_, err = appendMessage(ctx, qtx, threadID, true, text, pgtype.UUID{}, true)
+	_, err = appendMessage(ctx, qtx, threadID, true, text, pgtype.UUID{})
 	return err
 }
 
@@ -351,7 +345,7 @@ func (r *Repository) AddAutomaticMessage(ctx context.Context, tx pgx.Tx, coachUs
 // to it. UNIQUE (coach_user_id, coachee_user_id) is what prevents a forked
 // thread: a concurrent first message blocks on the insert until the other
 // transaction commits, then falls through to appending.
-func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string, automatic bool) (threadID uuid.UUID, created bool, err error) {
+func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) (threadID uuid.UUID, created bool, err error) {
 	if coachUserID == coacheeUserID {
 		return uuid.UUID{}, false, apierror.Validation("you cannot contact yourself")
 	}
@@ -385,7 +379,7 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 		}
 	}
 
-	if _, err := appendMessage(ctx, qtx, threadID, false, text, pgtype.UUID{}, automatic); err != nil {
+	if _, err := appendMessage(ctx, qtx, threadID, false, text, pgtype.UUID{}); err != nil {
 		return uuid.UUID{}, false, err
 	}
 	return threadID, created, nil
