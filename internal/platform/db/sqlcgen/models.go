@@ -49,6 +49,7 @@ type BookingDetail struct {
 	CoacheeName      string             `json:"coachee_name"`
 	CoacheePhotoRef  *string            `json:"coachee_photo_ref"`
 	ThreadID         uuid.UUID          `json:"thread_id"`
+	AccountDeleted   bool               `json:"account_deleted"`
 }
 
 type BookingHour struct {

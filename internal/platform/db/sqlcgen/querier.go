@@ -16,6 +16,7 @@ type Querier interface {
 	// Changes nothing when it was cancelled already or the session has started.
 	CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error)
 	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
+	// A deleted account keeps its row, but can't be reviewed any more.
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
 	// One row per coach that has at least one thread: total distinct threads,

@@ -13,9 +13,13 @@ import (
 )
 
 const coachProfileExists = `-- name: CoachProfileExists :one
-SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists
+SELECT EXISTS(
+    SELECT 1 FROM coach_profiles cp JOIN users u ON u.id = cp.user_id
+    WHERE cp.user_id = $1 AND u.deleted_at IS NULL
+) AS coach_exists
 `
 
+// A deleted account keeps its row, but can't be reviewed any more.
 func (q *Queries) CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error) {
 	row := q.db.QueryRow(ctx, coachProfileExists, userID)
 	var coach_exists bool

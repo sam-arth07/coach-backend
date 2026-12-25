@@ -88,11 +88,13 @@ func TestDeletedCoachIsGoneButTheLearnerKeepsTheChat(t *testing.T) {
 		t.Errorf("last message = %q", last)
 	}
 	past := a.bookings(learner, "coachee", "past")
-	if len(past) != 1 || past[0].ID != session.ID || past[0].Status != "CANCELLED" || past[0].CoachName != "Deleted account" {
+	if len(past) != 1 || past[0].ID != session.ID || past[0].Status != "CANCELLED" || past[0].CoachName != "Deleted account" || !past[0].AccountDeleted {
 		t.Errorf("past sessions = %+v", past)
 	}
 	a.wantCode(learner, "POST", "/threads/"+threads[0].ID+"/messages", obj{"text": "Are you there?"}, http.StatusConflict, "ACCOUNT_DELETED")
 	a.wantCode(learner, "POST", "/interests", interestBody(c, "Hello?"), http.StatusConflict, "ACCOUNT_DELETED")
+
+	a.do(learner, "POST", "/coaches/"+c.id.String()+"/reviews", obj{"coacheeName": "Ravi", "rating": 1, "comment": "Left"}, http.StatusNotFound, nil)
 
 	if err := a.sweepLater(); err != nil {
 		t.Fatal(err)

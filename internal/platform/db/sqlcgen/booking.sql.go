@@ -117,7 +117,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -141,6 +141,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.CoacheeName,
 		&i.CoacheePhotoRef,
 		&i.ThreadID,
+		&i.AccountDeleted,
 	)
 	return i, err
 }
@@ -261,7 +262,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -307,6 +308,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.CoacheeName,
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
+			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
 		}
@@ -319,7 +321,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -364,6 +366,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.CoacheeName,
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
+			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
 		}
@@ -376,7 +379,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 }
 
 const listCancellableBookings = `-- name: ListCancellableBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
 WHERE (coach_user_id = $1 OR coachee_user_id = $1)
   AND status = 'CONFIRMED' AND starts_at > now()
 ORDER BY thread_id, starts_at
@@ -411,6 +414,7 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			&i.CoacheeName,
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
+			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
 		}

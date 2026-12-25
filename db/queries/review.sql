@@ -1,5 +1,9 @@
 -- name: CoachProfileExists :one
-SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;
+-- A deleted account keeps its row, but can't be reviewed any more.
+SELECT EXISTS(
+    SELECT 1 FROM coach_profiles cp JOIN users u ON u.id = cp.user_id
+    WHERE cp.user_id = $1 AND u.deleted_at IS NULL
+) AS coach_exists;
 
 -- name: HasThreadWithCoach :one
 -- Read-only look at internal/messaging's table: a conversation is what makes
