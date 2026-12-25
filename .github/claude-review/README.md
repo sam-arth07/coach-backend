@@ -5,7 +5,7 @@
 | When | What happens |
 |---|---|
 | A pull request is opened, reopened, marked ready or pushed to | A new agent runs `/engineering:code-review`, posts one review with inline comments, and sets the `Claude review` status on that commit. A commit that already has a review is skipped. |
-| Once an hour | Open pull requests from bots such as Dependabot, whose newest commit has no review yet, get one. |
+| A bot such as Dependabot opens or pushes to a pull request | `claude-review-bots.yml` starts the same review from the default branch. |
 | A pull request closes | A second agent looks at which comments were fixed, rejected or missed, and updates the learnings. Those from bots are left out, since version bumps rarely teach anything. |
 | You run the workflow by hand with a pull request number | The pull request is reviewed again. |
 
@@ -40,5 +40,5 @@ used here, and its runs would then execute the new version with the token before
 Reviews count toward that subscription's usage limits. The model is Sonnet unless you set a
 repository variable named `CLAUDE_REVIEW_MODEL`.
 
-This folder and the workflow are the same in `Coach` and `coach-backend`, apart from
+This folder and the two workflows are the same in `Coach` and `coach-backend`, apart from
 `SHARED_LEARNINGS_REPOS` and `learnings-seed.md`. Change both together.

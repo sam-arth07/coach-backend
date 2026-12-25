@@ -1,0 +1,31 @@
+name: Claude review for bots
+
+# Starts the review of pull requests that bots such as Dependabot open. They may update an
+# action that claude-review.yml uses, and a bot's own run would execute that version with the
+# token. So this only starts claude-review.yml from the default branch, which reads the pull
+# request and never runs it. This job has no checkout and no secret, and must stay that way.
+
+on:
+  pull_request_target: # zizmor: ignore[dangerous-triggers] nothing from the pull request runs here
+    types: [opened, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  start-review:
+    if: >-
+      github.event.pull_request.user.type == 'Bot' &&
+      github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write # starts the other workflow
+    steps:
+      - name: Start the review
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ github.event.repository.default_branch }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          gh api -X POST "repos/$GITHUB_REPOSITORY/actions/workflows/claude-review.yml/dispatches" \
+            -f ref="$BRANCH" -f "inputs[pr]=$PR_NUMBER"
