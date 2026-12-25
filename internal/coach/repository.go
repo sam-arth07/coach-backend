@@ -488,7 +488,16 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		}
 	}
 
-	if err := r.ReplaceSessionDays(ctx, tx, userID, profile.SessionDays); err != nil {
+	// Once a coach has booking hours, their days come from those, whatever the
+	// app still had from before.
+	days, err := qtx.ListBookableDays(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list bookable days: %w", err)
+	}
+	if len(days) == 0 {
+		days = profile.SessionDays
+	}
+	if err := r.ReplaceSessionDays(ctx, tx, userID, days); err != nil {
 		return err
 	}
 

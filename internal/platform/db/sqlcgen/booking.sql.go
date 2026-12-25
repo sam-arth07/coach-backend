@@ -12,6 +12,26 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const cancelBooking = `-- name: CancelBooking :execrows
+UPDATE bookings
+SET status = 'CANCELLED', cancelled_by_coach = $1::boolean, updated_at = now()
+WHERE id = $2 AND status = 'CONFIRMED' AND starts_at > now()
+`
+
+type CancelBookingParams struct {
+	ByCoach bool      `json:"by_coach"`
+	ID      uuid.UUID `json:"id"`
+}
+
+// Changes nothing when it was cancelled already or the session has started.
+func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelBooking, arg.ByCoach, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const countBookingsAsCoach = `-- name: CountBookingsAsCoach :one
 SELECT count(*) FROM booking_details WHERE coach_user_id = $1 AND upcoming = $2::boolean
 `
@@ -44,18 +64,18 @@ func (q *Queries) CountBookingsAsCoachee(ctx context.Context, arg CountBookingsA
 	return count, err
 }
 
-const countPendingBookings = `-- name: CountPendingBookings :one
+const countUpcomingBookings = `-- name: CountUpcomingBookings :one
 SELECT count(*) FROM bookings
-WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'PENDING' AND starts_at > now()
+WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'CONFIRMED' AND starts_at > now()
 `
 
-type CountPendingBookingsParams struct {
+type CountUpcomingBookingsParams struct {
 	CoachUserID   uuid.UUID `json:"coach_user_id"`
 	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
 }
 
-func (q *Queries) CountPendingBookings(ctx context.Context, arg CountPendingBookingsParams) (int64, error) {
-	row := q.db.QueryRow(ctx, countPendingBookings, arg.CoachUserID, arg.CoacheeUserID)
+func (q *Queries) CountUpcomingBookings(ctx context.Context, arg CountUpcomingBookingsParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countUpcomingBookings, arg.CoachUserID, arg.CoacheeUserID)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -88,7 +108,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, cancelled_by_coach, status, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -103,8 +123,8 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.DeliveryMode,
 		&i.Price,
 		&i.Note,
-		&i.CancelledByCoach,
 		&i.Status,
+		&i.CancelledByCoach,
 		&i.Upcoming,
 		&i.CoachName,
 		&i.CoachPhotoRef,
@@ -232,7 +252,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, cancelled_by_coach, status, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -269,8 +289,8 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.DeliveryMode,
 			&i.Price,
 			&i.Note,
-			&i.CancelledByCoach,
 			&i.Status,
+			&i.CancelledByCoach,
 			&i.Upcoming,
 			&i.CoachName,
 			&i.CoachPhotoRef,
@@ -290,7 +310,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, cancelled_by_coach, status, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -326,8 +346,8 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.DeliveryMode,
 			&i.Price,
 			&i.Note,
-			&i.CancelledByCoach,
 			&i.Status,
+			&i.CancelledByCoach,
 			&i.Upcoming,
 			&i.CoachName,
 			&i.CoachPhotoRef,
@@ -348,7 +368,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 
 const listTakenTimes = `-- name: ListTakenTimes :many
 SELECT starts_at, ends_at FROM bookings
-WHERE coach_user_id = $1 AND status IN ('PENDING', 'CONFIRMED') AND ends_at > $2 AND starts_at < $3
+WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > $2 AND starts_at < $3
 `
 
 type ListTakenTimesParams struct {
@@ -382,31 +402,15 @@ func (q *Queries) ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) 
 	return items, nil
 }
 
-const setBookingStatus = `-- name: SetBookingStatus :execrows
-UPDATE bookings
-SET status = $1, cancelled_by_coach = $2, updated_at = now()
-WHERE id = $3 AND status = ANY($4::text[]) AND starts_at > now()
+const lockBookingCalendar = `-- name: LockBookingCalendar :exec
+SELECT 1 FROM booking_settings WHERE coach_user_id = $1 FOR UPDATE
 `
 
-type SetBookingStatusParams struct {
-	NewStatus        string    `json:"new_status"`
-	CancelledByCoach *bool     `json:"cancelled_by_coach"`
-	ID               uuid.UUID `json:"id"`
-	FromStatuses     []string  `json:"from_statuses"`
-}
-
-// Changes nothing when someone else got there first or the session has started.
-func (q *Queries) SetBookingStatus(ctx context.Context, arg SetBookingStatusParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setBookingStatus,
-		arg.NewStatus,
-		arg.CancelledByCoach,
-		arg.ID,
-		arg.FromStatuses,
-	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Bookings of one coach go in one at a time. Two that overlap would otherwise
+// wait for each other in the exclusion constraint, which ends in a deadlock error.
+func (q *Queries) LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, lockBookingCalendar, coachUserID)
+	return err
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec

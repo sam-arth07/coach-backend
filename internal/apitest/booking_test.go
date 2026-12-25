@@ -104,6 +104,14 @@ func TestCoachSetsBookingHours(t *testing.T) {
 		t.Errorf("days on the profile = %v, want the ones that can be booked", shown.SessionDays)
 	}
 
+	// An app that loaded the profile earlier still sends the old days.
+	stale := profileBody()
+	stale["sessionDays"] = []string{"MONDAY"}
+	a.do(c, "PUT", "/me/coach-profile", stale, http.StatusOK, &shown)
+	if slices.Sort(shown.SessionDays); !slices.Equal(shown.SessionDays, []string{"FRIDAY", "TUESDAY"}) {
+		t.Errorf("days after saving the profile = %v, want the ones that can be booked", shown.SessionDays)
+	}
+
 	a.do(c, "PUT", "/me/booking-hours", hoursBody(), http.StatusOK, nil)
 	if got := a.slots(c); len(got) != 0 {
 		t.Errorf("free times after clearing the hours: %v", got)
@@ -112,37 +120,23 @@ func TestCoachSetsBookingHours(t *testing.T) {
 	a.do(nil, "GET", "/coaches/"+uuid.NewString()+"/slots", nil, http.StatusNotFound, nil)
 }
 
-func TestBookingFromRequestToAccepted(t *testing.T) {
+func TestBookingIsConfirmedRightAway(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
 	free := a.slots(c)
 	b := a.book(learner, c, free[0])
-	if b.Status != "PENDING" || !b.Upcoming || b.Price != 800 || b.CoachName != "Asha" || b.CoacheeName != "Ravi" || b.EndsAtEpochMs-b.StartsAtEpochMs != 3_600_000 {
+	if b.Status != "CONFIRMED" || !b.Upcoming || b.Price != 800 || b.CoachName != "Asha" || b.CoacheeName != "Ravi" || b.EndsAtEpochMs-b.StartsAtEpochMs != 3_600_000 {
 		t.Fatalf("booking = %+v", b)
 	}
 	if got := a.slots(c); slices.Contains(got, free[0]) || len(got) != len(free)-1 {
-		t.Error("a requested time is still free")
+		t.Error("a booked time is still free")
 	}
 	texts := a.messages(c, b.ThreadID)
-	if len(texts) != 1 || !strings.HasPrefix(texts[0], "Session request: ") || !strings.Contains(texts[0], "IST, online\nComplete beginner") {
+	if len(texts) != 1 || !strings.HasPrefix(texts[0], "Session booked: ") || !strings.Contains(texts[0], "IST, online\nComplete beginner") {
 		t.Fatalf("messages = %q", texts)
 	}
 
-	a.do(learner, "POST", "/bookings/"+b.ID+"/accept", nil, http.StatusForbidden, nil)
 	a.do(a.newLearner("Meera"), "GET", "/bookings/"+b.ID, nil, http.StatusForbidden, nil)
-	for range 2 { // the second is a retry, which must not send a second message
-		a.do(c, "POST", "/bookings/"+b.ID+"/accept", nil, http.StatusOK, &b)
-		if b.Status != "CONFIRMED" {
-			t.Fatalf("status = %s", b.Status)
-		}
-	}
-	if texts := a.messages(learner, b.ThreadID); len(texts) != 2 || !strings.HasPrefix(texts[1], "Session accepted: ") {
-		t.Errorf("messages = %q", texts)
-	}
-	a.wantCode(c, "POST", "/bookings/"+b.ID+"/decline", nil, http.StatusConflict, "BOOKING_CHANGED")
-	if n := len(a.messages(learner, b.ThreadID)); n != 2 {
-		t.Errorf("a refused change left a message: %d messages", n)
-	}
 	for u, as := range map[*user]string{c: "coach", learner: "coachee"} {
 		if got := a.bookings(u, as, "upcoming"); len(got) != 1 || got[0].ID != b.ID {
 			t.Errorf("upcoming as %s = %+v", as, got)
@@ -158,12 +152,13 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
 	slot := a.slots(c)[0]
 	b := a.book(learner, c, slot)
-	a.do(c, "POST", "/bookings/"+b.ID+"/accept", nil, http.StatusOK, nil)
-	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", obj{"reason": "I'm unwell"}, http.StatusOK, &b)
+	for range 2 { // the second is a retry, which must not send a second message
+		a.do(c, "POST", "/bookings/"+b.ID+"/cancel", obj{"reason": "I'm unwell"}, http.StatusOK, &b)
+	}
 	if b.Status != "CANCELLED" || b.Upcoming || b.CancelledByCoach == nil || !*b.CancelledByCoach {
 		t.Fatalf("booking = %+v", b)
 	}
-	if texts := a.messages(learner, b.ThreadID); !strings.HasSuffix(texts[len(texts)-1], "\nI'm unwell") {
+	if texts := a.messages(learner, b.ThreadID); len(texts) != 2 || !strings.HasSuffix(texts[1], "\nI'm unwell") {
 		t.Errorf("messages = %q", texts)
 	}
 	if got := a.bookings(learner, "coachee", "past"); len(got) != 1 {
@@ -176,7 +171,7 @@ func TestOneTimeGoesToOneLearner(t *testing.T) {
 	a := newAPI(t)
 	c := a.newBookableCoach()
 	slot := a.slots(c)[0]
-	const n = 5
+	const n = 8
 	codes := make([]int, n)
 	var wg sync.WaitGroup
 	for i := range n {
@@ -185,7 +180,7 @@ func TestOneTimeGoesToOneLearner(t *testing.T) {
 	}
 	wg.Wait()
 	slices.Sort(codes)
-	if !slices.Equal(codes, []int{201, 409, 409, 409, 409}) {
+	if !slices.Equal(codes, append([]int{201}, slices.Repeat([]int{409}, n-1)...)) {
 		t.Fatalf("status codes = %v, want one 201", codes)
 	}
 	if got := a.count("threads"); got != 1 {
@@ -221,42 +216,28 @@ func TestRepeatedBookingRequestBooksOnce(t *testing.T) {
 	}
 }
 
-func TestLearnerCannotHoldTheWholeCalendar(t *testing.T) {
+func TestLearnerCannotFillTheWholeCalendar(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
 	free := a.slots(c)
 	first := a.book(learner, c, free[0])
-	a.book(learner, c, free[1])
-	a.book(learner, c, free[2])
-	a.wantCode(learner, "POST", "/bookings", bookingBody(c, free[3]), http.StatusConflict, "TOO_MANY_PENDING")
-	a.do(c, "POST", "/bookings/"+first.ID+"/accept", nil, http.StatusOK, nil)
-	a.book(learner, c, free[3])
-}
-
-func TestUnansweredRequestExpires(t *testing.T) {
-	a := newAPI(t)
-	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
-	b := a.book(learner, c, a.slots(c)[0])
-	a.startInPast(b.ID)
-	a.wantCode(c, "POST", "/bookings/"+b.ID+"/accept", nil, http.StatusConflict, "BOOKING_CHANGED")
-	if got := a.bookings(c, "coach", "past"); len(got) != 1 || got[0].Status != "EXPIRED" {
-		t.Errorf("past = %+v", got)
+	for _, slot := range free[1:5] {
+		a.book(learner, c, slot)
 	}
-	if got := a.bookings(c, "coach", "upcoming"); len(got) != 0 {
-		t.Errorf("upcoming = %+v", got)
-	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, free[5]), http.StatusConflict, "TOO_MANY_SESSIONS")
+	a.do(learner, "POST", "/bookings/"+first.ID+"/cancel", nil, http.StatusOK, nil)
+	a.book(learner, c, free[5])
 }
 
 func TestSessionInProgressIsStillUpcoming(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
 	b := a.book(learner, c, a.slots(c)[0])
-	a.do(c, "POST", "/bookings/"+b.ID+"/accept", nil, http.StatusOK, nil)
 	a.startInPast(b.ID)
 	if got := a.bookings(learner, "coachee", "upcoming"); len(got) != 1 {
 		t.Errorf("upcoming = %+v", got)
 	}
-	a.wantCode(learner, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusConflict, "BOOKING_CHANGED")
+	a.wantCode(learner, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusConflict, "SESSION_STARTED")
 }
 
 func TestPausedCoachTakesBookingsOnlyFromExistingLearners(t *testing.T) {

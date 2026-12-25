@@ -49,10 +49,12 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   makes up). Repeating it returns what the first attempt stored, with 200 instead of 201, so a retry
   after a lost response never sends twice. New text needs a new id.
 - Bookings (`internal/booking`): the coach sets weekly hours in their own time zone, `GET /coaches/{id}/slots`
-  lists the free times of the next 14 days, `POST /bookings` holds one until the coach accepts or declines.
-  The `bookings_no_overlap` constraint is what prevents double booking. `EXPIRED` (never answered) and
-  `upcoming` are worked out in the `booking_details` view, so read bookings through it. Every change also
-  posts a chat message, and locks the conversation before the booking. No payment goes through the app.
+  lists the free times of the next 14 days, `POST /bookings` books one right away. The coach
+  doesn't have to accept it (Samarth's choice), and either side can cancel before it starts.
+  The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
+  `booking_details` view, so read bookings through it. Every change also posts a chat message, and locks the
+  conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has
+  their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 

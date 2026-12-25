@@ -22,25 +22,30 @@ SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1;
 
 -- name: ListTakenTimes :many
 SELECT starts_at, ends_at FROM bookings
-WHERE coach_user_id = $1 AND status IN ('PENDING', 'CONFIRMED') AND ends_at > sqlc.arg('from_time') AND starts_at < sqlc.arg('to_time');
+WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > sqlc.arg('from_time') AND starts_at < sqlc.arg('to_time');
 
 -- name: GetBookingIDByRequestID :one
 SELECT id FROM bookings WHERE coachee_user_id = $1 AND request_id = $2;
 
--- name: CountPendingBookings :one
+-- name: LockBookingCalendar :exec
+-- Bookings of one coach go in one at a time. Two that overlap would otherwise
+-- wait for each other in the exclusion constraint, which ends in a deadlock error.
+SELECT 1 FROM booking_settings WHERE coach_user_id = $1 FOR UPDATE;
+
+-- name: CountUpcomingBookings :one
 SELECT count(*) FROM bookings
-WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'PENDING' AND starts_at > now();
+WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'CONFIRMED' AND starts_at > now();
 
 -- name: InsertBooking :one
 INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id)
 VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
 RETURNING id;
 
--- name: SetBookingStatus :execrows
--- Changes nothing when someone else got there first or the session has started.
+-- name: CancelBooking :execrows
+-- Changes nothing when it was cancelled already or the session has started.
 UPDATE bookings
-SET status = sqlc.arg('new_status'), cancelled_by_coach = sqlc.narg('cancelled_by_coach'), updated_at = now()
-WHERE id = sqlc.arg('id') AND status = ANY(sqlc.arg('from_statuses')::text[]) AND starts_at > now();
+SET status = 'CANCELLED', cancelled_by_coach = sqlc.arg('by_coach')::boolean, updated_at = now()
+WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now();
 
 -- name: GetBooking :one
 SELECT * FROM booking_details WHERE id = $1;

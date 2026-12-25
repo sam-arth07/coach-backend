@@ -359,6 +359,31 @@ func (q *Queries) InsertSessionPackage(ctx context.Context, arg InsertSessionPac
 	return err
 }
 
+const listBookableDays = `-- name: ListBookableDays :many
+SELECT DISTINCT day_of_week FROM booking_hours WHERE coach_user_id = $1
+`
+
+// The weekdays a coach can be booked on. internal/booking owns the table.
+func (q *Queries) ListBookableDays(ctx context.Context, coachUserID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listBookableDays, coachUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var day_of_week string
+		if err := rows.Scan(&day_of_week); err != nil {
+			return nil, err
+		}
+		items = append(items, day_of_week)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listCategoryIDsByCoachIDs = `-- name: ListCategoryIDsByCoachIDs :many
 SELECT coach_user_id, category_id FROM coach_categories
 WHERE coach_user_id = ANY($1::uuid[])

@@ -1,6 +1,7 @@
-// Package booking lets a coachee book a session in the hours a coach set, and
-// lets the coach accept or decline it. It owns booking_settings, booking_hours
-// and bookings. No money moves through the app: the price is only recorded.
+// Package booking lets a coachee book a session in the hours a coach set. The
+// coach doesn't have to accept it, and either side can cancel. It owns
+// booking_settings, booking_hours and bookings. No money moves through the app:
+// the price is only recorded.
 package booking
 
 import (
@@ -52,10 +53,10 @@ type Booking struct {
 	Location        string  `json:"location"`     // the coach's, "" for a remote session
 	Price           int     `json:"price"`
 	Note            string  `json:"note"`
-	Status          string  `json:"status"` // PENDING | CONFIRMED | DECLINED | CANCELLED | EXPIRED
+	Status          string  `json:"status"` // CONFIRMED | CANCELLED
 	// CancelledByCoach is null unless Status is CANCELLED.
 	CancelledByCoach *bool `json:"cancelledByCoach"`
-	// Upcoming is false once the session is over or won't happen.
+	// Upcoming is false once the session is over or was cancelled.
 	Upcoming bool `json:"upcoming"`
 }
 
@@ -78,9 +79,6 @@ const (
 	remote   = "REMOTE"
 	inPerson = "IN_PERSON"
 
-	pending   = "PENDING"
-	confirmed = "CONFIRMED"
-	declined  = "DECLINED"
 	cancelled = "CANCELLED"
 )
 

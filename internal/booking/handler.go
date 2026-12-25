@@ -139,38 +139,12 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-func (h *Handler) accept(w http.ResponseWriter, r *http.Request) {
-	h.answer(w, r, change{to: confirmed, message: "Session accepted"})
-}
-
-func (h *Handler) decline(w http.ResponseWriter, r *http.Request) {
-	h.answer(w, r, change{to: declined, message: "Session declined"})
-}
-
-// answer is the coach's reply to a request.
-func (h *Handler) answer(w http.ResponseWriter, r *http.Request, c change) {
-	b, isCoach, ok := h.participantBooking(w, r)
-	if !ok {
-		return
-	}
-	if !isCoach {
-		apierror.Write(w, r, apierror.Forbidden("only the coach can answer a session request"))
-		return
-	}
-	c.byCoach, c.from = true, []string{pending}
-	h.apply(w, r, b, c)
-}
-
+// cancel takes an optional {"reason": "..."} body.
 func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	b, isCoach, ok := h.participantBooking(w, r)
 	if !ok {
 		return
 	}
-	h.apply(w, r, b, change{to: cancelled, from: []string{pending, confirmed}, byCoach: isCoach, message: "Session cancelled"})
-}
-
-// apply reads the optional {"reason": "..."} body and makes the change.
-func (h *Handler) apply(w http.ResponseWriter, r *http.Request, b sqlcgen.BookingDetail, c change) {
 	var body struct {
 		Reason string `json:"reason"`
 	}
@@ -183,8 +157,7 @@ func (h *Handler) apply(w http.ResponseWriter, r *http.Request, b sqlcgen.Bookin
 		apierror.Write(w, r, err)
 		return
 	}
-	c.reason = reason
-	after, err := h.repo.Apply(r.Context(), b, c)
+	after, err := h.repo.Cancel(r.Context(), b, isCoach, reason)
 	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
 }
 

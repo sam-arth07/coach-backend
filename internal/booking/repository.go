@@ -37,12 +37,13 @@ type SessionDays interface {
 
 var (
 	errSlotTaken = apierror.New(http.StatusConflict, "SLOT_TAKEN", "this time is no longer free")
-	// errTooMany stops one person from holding a coach's whole calendar.
-	errTooMany = apierror.New(http.StatusConflict, "TOO_MANY_PENDING", "wait for the coach to answer your other requests first")
-	errChanged = apierror.New(http.StatusConflict, "BOOKING_CHANGED", "this session can no longer be changed")
+	// errTooMany stops one person from filling a coach's whole calendar.
+	errTooMany = apierror.New(http.StatusConflict, "TOO_MANY_SESSIONS",
+		fmt.Sprintf("you already have %d sessions booked with this coach", maxUpcomingPerCoach))
+	errStarted = apierror.New(http.StatusConflict, "SESSION_STARTED", "this session has started and can't be cancelled")
 )
 
-const maxPendingPerCoach = 3
+const maxUpcomingPerCoach = 5
 
 type Repository struct {
 	pool  *pgxpool.Pool
@@ -198,7 +199,7 @@ func (r *Repository) FreeSlots(ctx context.Context, coachID uuid.UUID) (Slots, e
 	return out, nil
 }
 
-// request is a coachee asking for a session. DeliveryMode may be empty when
+// request is a coachee booking a session. DeliveryMode may be empty when
 // the coach offers only one.
 type request struct {
 	coachID, coacheeID uuid.UUID
@@ -208,8 +209,8 @@ type request struct {
 	requestID          *uuid.UUID
 }
 
-// Create asks a coach for a session and tells them in the chat, in one
-// transaction. The time is held from here on. Repeating a requestID returns
+// Create books a session and tells the coach in the chat, in one transaction.
+// The coach doesn't have to accept it, but can cancel it. Repeating a requestID returns
 // the booking it already made, with created false.
 func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.BookingDetail, created bool, err error) {
 	s, err := r.getSchedule(ctx, req.coachID)
@@ -234,7 +235,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 
 	var id uuid.UUID
 	err = r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		text := "Session request: " + sessionTime(req.startsAt, s.loc) + modeLabel(mode)
+		text := "Session booked: " + sessionTime(req.startsAt, s.loc) + modeLabel(mode)
 		if req.note != "" {
 			text += "\n" + req.note
 		}
@@ -249,12 +250,15 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 			id = existing
 			return errAlreadyBooked
 		}
-		waiting, err := q.CountPendingBookings(ctx, sqlcgen.CountPendingBookingsParams{CoachUserID: req.coachID, CoacheeUserID: req.coacheeID})
+		upcoming, err := q.CountUpcomingBookings(ctx, sqlcgen.CountUpcomingBookingsParams{CoachUserID: req.coachID, CoacheeUserID: req.coacheeID})
 		if err != nil {
-			return fmt.Errorf("count pending bookings: %w", err)
+			return fmt.Errorf("count upcoming bookings: %w", err)
 		}
-		if waiting >= maxPendingPerCoach {
+		if upcoming >= maxUpcomingPerCoach {
 			return errTooMany
+		}
+		if err := q.LockBookingCalendar(ctx, req.coachID); err != nil {
+			return fmt.Errorf("lock calendar: %w", err)
 		}
 		id, err = q.InsertBooking(ctx, sqlcgen.InsertBookingParams{
 			CoachUserID: req.coachID, CoacheeUserID: req.coacheeID,
@@ -346,19 +350,10 @@ func (r *Repository) List(ctx context.Context, userID uuid.UUID, asCoach, upcomi
 	return rows, total, nil
 }
 
-// change moves a booking to another status.
-type change struct {
-	to      string
-	from    []string
-	byCoach bool
-	message string // what it says in the chat, before the session's time
-	reason  string
-}
-
-// Apply makes a change to a booking that hasn't started and tells the other
-// side. Repeating a change that was already made does nothing.
-func (r *Repository) Apply(ctx context.Context, b sqlcgen.BookingDetail, c change) (sqlcgen.BookingDetail, error) {
-	if c.alreadyMade(b) {
+// Cancel calls off a booking that hasn't started and tells the other side, with
+// the reason if there is one. Cancelling a cancelled one does nothing.
+func (r *Repository) Cancel(ctx context.Context, b sqlcgen.BookingDetail, byCoach bool, reason string) (sqlcgen.BookingDetail, error) {
+	if b.Status == cancelled {
 		return b, nil
 	}
 	loc := time.UTC
@@ -369,52 +364,42 @@ func (r *Repository) Apply(ctx context.Context, b sqlcgen.BookingDetail, c chang
 			loc = l
 		}
 	}
-	text := c.message + ": " + sessionTime(b.StartsAt.Time, loc)
-	if c.reason != "" {
-		text += "\n" + c.reason
+	text := "Session cancelled: " + sessionTime(b.StartsAt.Time, loc)
+	if reason != "" {
+		text += "\n" + reason
 	}
 
 	err := r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		// The conversation is locked before the booking here and in Create, so
 		// the two can't wait for each other.
 		tell := r.inbox.AddCoacheeMessage
-		if c.byCoach {
+		if byCoach {
 			tell = r.inbox.AddCoachMessage
 		}
 		if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
 			return fmt.Errorf("tell the other side: %w", err)
 		}
-		var cancelledByCoach *bool
-		if c.to == cancelled {
-			cancelledByCoach = &c.byCoach
-		}
-		changed, err := q.SetBookingStatus(ctx, sqlcgen.SetBookingStatusParams{
-			ID: b.ID, NewStatus: c.to, FromStatuses: c.from, CancelledByCoach: cancelledByCoach,
-		})
+		changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})
 		if err != nil {
-			return fmt.Errorf("set booking status: %w", err)
+			return fmt.Errorf("cancel booking: %w", err)
 		}
 		if changed == 0 {
-			return errChanged
+			return errStarted
 		}
 		return nil
 	})
-	if err != nil && !errors.Is(err, errChanged) {
+	if err != nil && !errors.Is(err, errStarted) {
 		return sqlcgen.BookingDetail{}, err
 	}
 	after, getErr := r.Get(ctx, b.ID)
 	if getErr != nil {
 		return sqlcgen.BookingDetail{}, getErr
 	}
-	// A retry that ran alongside the first attempt found it already done.
-	if err != nil && !c.alreadyMade(after) {
+	// The other side, or a retry that ran alongside, may have cancelled it first.
+	if err != nil && after.Status != cancelled {
 		return sqlcgen.BookingDetail{}, err
 	}
 	return after, nil
-}
-
-func (c change) alreadyMade(b sqlcgen.BookingDetail) bool {
-	return b.Status == c.to && (b.CancelledByCoach == nil || *b.CancelledByCoach == c.byCoach)
 }
 
 func timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

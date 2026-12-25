@@ -34,8 +34,8 @@ type BookingDetail struct {
 	DeliveryMode     string             `json:"delivery_mode"`
 	Price            int32              `json:"price"`
 	Note             string             `json:"note"`
-	CancelledByCoach *bool              `json:"cancelled_by_coach"`
 	Status           string             `json:"status"`
+	CancelledByCoach *bool              `json:"cancelled_by_coach"`
 	Upcoming         bool               `json:"upcoming"`
 	CoachName        string             `json:"coach_name"`
 	CoachPhotoRef    *string            `json:"coach_photo_ref"`

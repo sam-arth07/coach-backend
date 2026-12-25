@@ -14,8 +14,6 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Get("/me/bookings", h.list)
 		r.Post("/bookings", h.create)
 		r.Get("/bookings/{id}", h.get)
-		r.Post("/bookings/{id}/accept", h.accept)
-		r.Post("/bookings/{id}/decline", h.decline)
 		r.Post("/bookings/{id}/cancel", h.cancel)
 	})
 }

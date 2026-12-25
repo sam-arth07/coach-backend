@@ -28,10 +28,8 @@ CREATE TABLE bookings (
     delivery_mode       TEXT NOT NULL CHECK (delivery_mode IN ('REMOTE', 'IN_PERSON')),
     price               INT NOT NULL,                   -- what was agreed, whatever the coach charges later
     note                TEXT NOT NULL DEFAULT '',
-    -- A PENDING booking whose start has passed was never answered. It reads as
-    -- EXPIRED, without a job that has to write that down.
-    status              TEXT NOT NULL DEFAULT 'PENDING' CHECK (status IN ('PENDING', 'CONFIRMED', 'DECLINED', 'CANCELLED')),
-    cancelled_by_coach  BOOLEAN,
+    status              TEXT NOT NULL DEFAULT 'CONFIRMED' CHECK (status IN ('CONFIRMED', 'CANCELLED')),
+    cancelled_by_coach  BOOLEAN,                        -- NULL unless cancelled
     request_id          UUID,
     created_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
     updated_at          TIMESTAMPTZ NOT NULL DEFAULT now(),
@@ -41,19 +39,17 @@ CREATE TABLE bookings (
     CONSTRAINT bookings_no_overlap EXCLUDE USING gist (
         coach_user_id WITH =,
         tstzrange(starts_at, ends_at) WITH &&
-    ) WHERE (status IN ('PENDING', 'CONFIRMED'))
+    ) WHERE (status = 'CONFIRMED')
 );
 CREATE INDEX idx_bookings_coach ON bookings (coach_user_id, starts_at);
 CREATE INDEX idx_bookings_coachee ON bookings (coachee_user_id, starts_at);
 CREATE UNIQUE INDEX uq_bookings_request ON bookings (coachee_user_id, request_id);
 
 -- A booking with everything either side is shown about it, and the only place
--- that says what expired and upcoming mean.
+-- that says what upcoming means.
 CREATE VIEW booking_details AS
 SELECT b.id, b.coach_user_id, b.coachee_user_id, b.starts_at, b.ends_at, b.delivery_mode, b.price, b.note,
-       b.cancelled_by_coach,
-       (CASE WHEN b.status = 'PENDING' AND b.starts_at <= now() THEN 'EXPIRED' ELSE b.status END)::text AS status,
-       ((b.status = 'CONFIRMED' AND b.ends_at > now()) OR (b.status = 'PENDING' AND b.starts_at > now()))::boolean AS upcoming,
+       b.status, b.cancelled_by_coach, (b.status = 'CONFIRMED' AND b.ends_at > now())::boolean AS upcoming,
        cp.name AS coach_name, cp.photo_ref AS coach_photo_ref, COALESCE(cp.location, '')::text AS coach_location,
        COALESCE(cop.name, '')::text AS coachee_name, cop.photo_ref AS coachee_photo_ref,
        t.id AS thread_id

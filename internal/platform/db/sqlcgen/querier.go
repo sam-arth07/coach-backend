@@ -12,6 +12,8 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	// Changes nothing when it was cancelled already or the session has started.
+	CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error)
 	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -23,11 +25,11 @@ type Querier interface {
 	CountBookingsAsCoach(ctx context.Context, arg CountBookingsAsCoachParams) (int64, error)
 	CountBookingsAsCoachee(ctx context.Context, arg CountBookingsAsCoacheeParams) (int64, error)
 	CountCoaches(ctx context.Context, categoryID *string) (int64, error)
-	CountPendingBookings(ctx context.Context, arg CountPendingBookingsParams) (int64, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
+	CountUpcomingBookings(ctx context.Context, arg CountUpcomingBookingsParams) (int64, error)
 	// No row comes back for a request_id the coachee already used with this coach.
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
 	DeleteBookingHours(ctx context.Context, coachUserID uuid.UUID) error
@@ -112,6 +114,8 @@ type Querier interface {
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
 	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
+	// The weekdays a coach can be booked on. internal/booking owns the table.
+	ListBookableDays(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
 	ListBookingHours(ctx context.Context, coachUserID uuid.UUID) ([]BookingHour, error)
 	// Upcoming ones soonest first, past ones latest first.
 	ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoachParams) ([]BookingDetail, error)
@@ -144,6 +148,9 @@ type Querier interface {
 	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
 	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
+	// Bookings of one coach go in one at a time. Two that overlap would otherwise
+	// wait for each other in the exclusion constraint, which ends in a deadlock error.
+	LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID) error
 	// Run this before InsertMessage in the same transaction. It locks the thread
 	// row, so messages in one thread commit in seq order. Without that, a reader
 	// could see seq 5, move its cursor past it, and never be given a late seq 4.
@@ -155,8 +162,6 @@ type Querier interface {
 	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
-	// Changes nothing when someone else got there first or the session has started.
-	SetBookingStatus(ctx context.Context, arg SetBookingStatusParams) (int64, error)
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
