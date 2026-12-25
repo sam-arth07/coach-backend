@@ -20,13 +20,17 @@ type Querier interface {
 	// Coaches with zero threads simply don't appear here (see internal/jobs,
 	// which skips writing a responsiveness_stats row for them entirely).
 	ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error)
+	CountBookingsAsCoach(ctx context.Context, arg CountBookingsAsCoachParams) (int64, error)
+	CountBookingsAsCoachee(ctx context.Context, arg CountBookingsAsCoacheeParams) (int64, error)
 	CountCoaches(ctx context.Context, categoryID *string) (int64, error)
+	CountPendingBookings(ctx context.Context, arg CountPendingBookingsParams) (int64, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
 	// No row comes back for a request_id the coachee already used with this coach.
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
+	DeleteBookingHours(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCertifications(ctx context.Context, coachUserID uuid.UUID) error
 	// Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
 	// conventions) — delete then reinsert inside one transaction rather than
@@ -35,6 +39,11 @@ type Querier interface {
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionDays(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionPackages(ctx context.Context, coachUserID uuid.UUID) error
+	// What a booking needs to know about the coach. internal/coach owns the table.
+	GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBookableCoachRow, error)
+	GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error)
+	GetBookingIDByRequestID(ctx context.Context, arg GetBookingIDByRequestIDParams) (uuid.UUID, error)
+	GetBookingSettings(ctx context.Context, coachUserID uuid.UUID) (BookingSetting, error)
 	// Coach discovery + coach's own profile (internal/coach). See guide §3, §5.1-5.2.
 	//
 	// Every "core" query below returns the same computed-field shape:
@@ -92,6 +101,8 @@ type Querier interface {
 	// Read-only look at internal/messaging's table: a conversation is what makes
 	// a coachee eligible to review a coach.
 	HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoachParams) (bool, error)
+	InsertBooking(ctx context.Context, arg InsertBookingParams) (uuid.UUID, error)
+	InsertBookingHours(ctx context.Context, arg InsertBookingHoursParams) error
 	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
 	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
 	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
@@ -101,6 +112,10 @@ type Querier interface {
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
 	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
+	ListBookingHours(ctx context.Context, coachUserID uuid.UUID) ([]BookingHour, error)
+	// Upcoming ones soonest first, past ones latest first.
+	ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoachParams) ([]BookingDetail, error)
+	ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsCoacheeParams) ([]BookingDetail, error)
 	ListCategoryIDsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CoachCategory, error)
 	ListCertificationsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]Certification, error)
 	ListCoaches(ctx context.Context, arg ListCoachesParams) ([]ListCoachesRow, error)
@@ -126,6 +141,7 @@ type Querier interface {
 	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]ListReviewsByCoachRow, error)
 	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
+	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
 	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
 	// Run this before InsertMessage in the same transaction. It locks the thread
@@ -139,7 +155,10 @@ type Querier interface {
 	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
+	// Changes nothing when someone else got there first or the session has started.
+	SetBookingStatus(ctx context.Context, arg SetBookingStatusParams) (int64, error)
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
+	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
 	// subcategory, delivery_mode and location keep their stored value unless the
 	// matching set_* flag says the client sent the field. Losing delivery_mode

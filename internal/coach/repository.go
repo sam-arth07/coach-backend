@@ -488,17 +488,28 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		}
 	}
 
-	if err := qtx.DeleteSessionDays(ctx, userID); err != nil {
-		return fmt.Errorf("delete session days: %w", err)
-	}
-	for _, d := range profile.SessionDays {
-		if err := qtx.InsertSessionDay(ctx, sqlcgen.InsertSessionDayParams{CoachUserID: userID, DayOfWeek: d}); err != nil {
-			return fmt.Errorf("insert session day: %w", err)
-		}
+	if err := r.ReplaceSessionDays(ctx, tx, userID, profile.SessionDays); err != nil {
+		return err
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return fmt.Errorf("commit tx: %w", err)
+	}
+	return nil
+}
+
+// ReplaceSessionDays sets the weekdays shown on a coach's profile, inside the
+// caller's transaction. internal/booking calls it too, so that the days a coach
+// can be booked on are the days people see.
+func (r *Repository) ReplaceSessionDays(ctx context.Context, tx pgx.Tx, userID uuid.UUID, days []string) error {
+	qtx := r.q.WithTx(tx)
+	if err := qtx.DeleteSessionDays(ctx, userID); err != nil {
+		return fmt.Errorf("delete session days: %w", err)
+	}
+	for _, d := range days {
+		if err := qtx.InsertSessionDay(ctx, sqlcgen.InsertSessionDayParams{CoachUserID: userID, DayOfWeek: d}); err != nil {
+			return fmt.Errorf("insert session day: %w", err)
+		}
 	}
 	return nil
 }

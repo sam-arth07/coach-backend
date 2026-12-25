@@ -1,0 +1,125 @@
+// Package booking lets a coachee book a session in the hours a coach set, and
+// lets the coach accept or decline it. It owns booking_settings, booking_hours
+// and bookings. No money moves through the app: the price is only recorded.
+package booking
+
+import (
+	"fmt"
+	"slices"
+	"strings"
+	"time"
+
+	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
+)
+
+// Hours is when a coach can be booked, and the body of PUT /me/booking-hours.
+// Before a coach has set any, Windows is empty and the other two are null.
+type Hours struct {
+	TimeZone       *string  `json:"timeZone"` // IANA name, e.g. "Asia/Kolkata"
+	SessionMinutes *int     `json:"sessionMinutes"`
+	Windows        []Window `json:"windows"`
+}
+
+// Window is one stretch of a weekday, in minutes since midnight in the coach's
+// time zone. 1440 is the midnight that ends the day.
+type Window struct {
+	Day         string `json:"day"`
+	StartMinute int    `json:"startMinute"`
+	EndMinute   int    `json:"endMinute"`
+}
+
+// Slots is what a coachee can pick from. StartsAtEpochMs is empty when the
+// coach has no hours, or no free time left.
+type Slots struct {
+	SessionMinutes  *int    `json:"sessionMinutes"`
+	StartsAtEpochMs []int64 `json:"startsAtEpochMs"`
+}
+
+// Booking is one session as both sides see it.
+type Booking struct {
+	ID              string  `json:"id"`
+	ThreadID        string  `json:"threadId"`
+	CoachID         string  `json:"coachId"`
+	CoachName       string  `json:"coachName"`
+	CoachPhotoURL   *string `json:"coachPhotoUrl"`
+	CoacheeName     string  `json:"coacheeName"`
+	CoacheePhotoURL *string `json:"coacheePhotoUrl"`
+	StartsAtEpochMs int64   `json:"startsAtEpochMs"`
+	EndsAtEpochMs   int64   `json:"endsAtEpochMs"`
+	DeliveryMode    string  `json:"deliveryMode"` // REMOTE | IN_PERSON
+	Location        string  `json:"location"`     // the coach's, "" for a remote session
+	Price           int     `json:"price"`
+	Note            string  `json:"note"`
+	Status          string  `json:"status"` // PENDING | CONFIRMED | DECLINED | CANCELLED | EXPIRED
+	// CancelledByCoach is null unless Status is CANCELLED.
+	CancelledByCoach *bool `json:"cancelledByCoach"`
+	// Upcoming is false once the session is over or won't happen.
+	Upcoming bool `json:"upcoming"`
+}
+
+func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
+	location := ""
+	if b.DeliveryMode == inPerson {
+		location = b.CoachLocation
+	}
+	return Booking{
+		ID: b.ID.String(), ThreadID: b.ThreadID.String(),
+		CoachID: b.CoachUserID.String(), CoachName: b.CoachName, CoachPhotoURL: refs.OptionalURL(b.CoachPhotoRef),
+		CoacheeName: b.CoacheeName, CoacheePhotoURL: refs.OptionalURL(b.CoacheePhotoRef),
+		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
+		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
+		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming,
+	}
+}
+
+const (
+	remote   = "REMOTE"
+	inPerson = "IN_PERSON"
+
+	pending   = "PENDING"
+	confirmed = "CONFIRMED"
+	declined  = "DECLINED"
+	cancelled = "CANCELLED"
+)
+
+const minutesPerDay = 24 * 60
+
+var sessionLengths = []int{30, 45, 60, 90}
+
+// validateHours checks what a coach sent and puts the windows in order.
+func validateHours(h *Hours) error {
+	if h.TimeZone == nil || *h.TimeZone == "" || *h.TimeZone == "Local" {
+		return apierror.Validation("timeZone is required")
+	}
+	if _, err := time.LoadLocation(*h.TimeZone); err != nil {
+		return apierror.Validation("timeZone is not a known time zone")
+	}
+	if h.SessionMinutes == nil || !slices.Contains(sessionLengths, *h.SessionMinutes) {
+		return apierror.Validation("sessionMinutes must be 30, 45, 60 or 90")
+	}
+	for _, w := range h.Windows {
+		if _, ok := weekdays[w.Day]; !ok {
+			return apierror.Validation(fmt.Sprintf("windows has invalid day %q", w.Day))
+		}
+		if w.StartMinute < 0 || w.EndMinute > minutesPerDay || w.StartMinute >= w.EndMinute {
+			return apierror.Validation("each window must start before it ends, within one day")
+		}
+		if w.EndMinute-w.StartMinute < *h.SessionMinutes {
+			return apierror.Validation("each window must be long enough for one session")
+		}
+	}
+	slices.SortFunc(h.Windows, func(a, b Window) int {
+		if a.Day != b.Day {
+			return strings.Compare(a.Day, b.Day)
+		}
+		return a.StartMinute - b.StartMinute
+	})
+	for i := 1; i < len(h.Windows); i++ {
+		if prev, w := h.Windows[i-1], h.Windows[i]; prev.Day == w.Day && w.StartMinute < prev.EndMinute {
+			return apierror.Validation("windows on the same day must not overlap")
+		}
+	}
+	return nil
+}

@@ -26,6 +26,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coach-backend/internal/auth"
+	"coach-backend/internal/booking"
 	"coach-backend/internal/coach"
 	"coach-backend/internal/coachee"
 	"coach-backend/internal/interest"
@@ -98,14 +99,16 @@ func newAPI(t *testing.T) *api {
 		t.Fatal(err)
 	}
 	photoRefs := storage.NewRefs("")
+	coachRepo := coach.NewRepository(pool, photoRefs)
 	return &api{t: t, pool: pool, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
-		coach.NewHandler(coach.NewRepository(pool, photoRefs), authRepo),
+		coach.NewHandler(coachRepo, authRepo),
 		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
 		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
+		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
 	)}
 }
 

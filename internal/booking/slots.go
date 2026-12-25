@@ -1,0 +1,68 @@
+package booking
+
+import (
+	"slices"
+	"time"
+)
+
+const (
+	// bookingDays is how far ahead sessions can be booked.
+	bookingDays = 14
+	// minNotice is the shortest warning a coach gets before a session.
+	minNotice = time.Hour
+)
+
+// window is one stretch of a weekday during which a coach can be booked, in
+// minutes since midnight in the coach's time zone.
+type window struct {
+	day        time.Weekday
+	start, end int
+}
+
+type interval struct{ start, end time.Time }
+
+func (i interval) overlaps(o interval) bool {
+	return i.start.Before(o.end) && o.start.Before(i.end)
+}
+
+// freeSlots lists the start of every session that can be booked now, soonest
+// first. Windows are cut into back-to-back sessions of the given length, and
+// the ones that overlap taken are left out.
+func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows []window, taken []interval) []time.Time {
+	slots := []time.Time{}
+	earliest := now.Add(minNotice)
+	year, month, day := now.In(loc).Date()
+	step := int(length / time.Minute)
+	for d := range bookingDays {
+		date := time.Date(year, month, day+d, 0, 0, 0, 0, loc)
+		for _, w := range windows {
+			if w.day != date.Weekday() {
+				continue
+			}
+			for m := w.start; m+step <= w.end; m += step {
+				// Built from the wall clock, not by adding to midnight, so the
+				// hour is right on days when the clocks change.
+				start := time.Date(date.Year(), date.Month(), date.Day(), 0, m, 0, 0, loc)
+				slot := interval{start, start.Add(length)}
+				if start.Before(earliest) || slices.ContainsFunc(taken, slot.overlaps) {
+					continue
+				}
+				slots = append(slots, start)
+			}
+		}
+	}
+	slices.SortFunc(slots, time.Time.Compare)
+	return slots
+}
+
+var weekdays = map[string]time.Weekday{
+	"MONDAY": time.Monday, "TUESDAY": time.Tuesday, "WEDNESDAY": time.Wednesday, "THURSDAY": time.Thursday,
+	"FRIDAY": time.Friday, "SATURDAY": time.Saturday, "SUNDAY": time.Sunday,
+}
+
+// sessionTime is how a session's time reads in a chat message, e.g.
+// "Mon 28 Dec, 8:00 AM IST". It names the zone because the two people reading
+// it may not share one.
+func sessionTime(start time.Time, loc *time.Location) string {
+	return start.In(loc).Format("Mon 2 Jan, 3:04 PM MST")
+}

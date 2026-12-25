@@ -1,0 +1,264 @@
+package booking
+
+import (
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+	"unicode/utf8"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+
+	"coach-backend/internal/auth"
+	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
+)
+
+// maxTextLen bounds a note or a reason, in characters.
+const maxTextLen = 1000
+
+type Handler struct {
+	repo     *Repository
+	authRepo *auth.Repository
+	refs     storage.Refs
+}
+
+func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs) *Handler {
+	return &Handler{repo: repo, authRepo: authRepo, refs: refs}
+}
+
+func (h *Handler) getHours(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACH")
+	if !ok {
+		return
+	}
+	hours, err := h.repo.GetHours(r.Context(), u.ID)
+	respond(w, r, http.StatusOK, hours, err)
+}
+
+func (h *Handler) putHours(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACH")
+	if !ok {
+		return
+	}
+	var hours Hours
+	if err := json.NewDecoder(r.Body).Decode(&hours); err != nil {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	if err := validateHours(&hours); err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	if err := h.repo.SetHours(r.Context(), u.ID, hours); err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	saved, err := h.repo.GetHours(r.Context(), u.ID)
+	respond(w, r, http.StatusOK, saved, err)
+}
+
+// getSlots is public like the rest of a coach's page.
+func (h *Handler) getSlots(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "coach not found")
+	if !ok {
+		return
+	}
+	slots, err := h.repo.FreeSlots(r.Context(), id)
+	respond(w, r, http.StatusOK, slots, err)
+}
+
+type createRequest struct {
+	CoachID         uuid.UUID  `json:"coachId"`
+	StartsAtEpochMs int64      `json:"startsAtEpochMs"`
+	DeliveryMode    string     `json:"deliveryMode"`
+	Note            string     `json:"note"`
+	RequestID       *uuid.UUID `json:"requestId"`
+}
+
+func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACHEE")
+	if !ok {
+		return
+	}
+	var req createRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	note, err := trimmed("note", req.Note)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	b, created, err := h.repo.Create(r.Context(), request{
+		coachID: req.CoachID, coacheeID: u.ID, startsAt: time.UnixMilli(req.StartsAtEpochMs),
+		deliveryMode: req.DeliveryMode, note: note, requestID: req.RequestID,
+	})
+	status := http.StatusOK
+	if created {
+		status = http.StatusCreated
+	}
+	respond(w, r, status, toBooking(b, h.refs), err)
+}
+
+// list handles GET /me/bookings?as=coach|coachee&when=upcoming|past.
+func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
+	query := r.URL.Query()
+	role := map[string]string{"coach": "COACH", "coachee": "COACHEE"}[query.Get("as")]
+	if role == "" {
+		apierror.Write(w, r, apierror.Validation("as must be 'coach' or 'coachee'"))
+		return
+	}
+	when := query.Get("when")
+	if when != "upcoming" && when != "past" {
+		apierror.Write(w, r, apierror.Validation("when must be 'upcoming' or 'past'"))
+		return
+	}
+	u, ok := caller(w, r, role)
+	if !ok {
+		return
+	}
+	limit, offset := pagination(r)
+	rows, total, err := h.repo.List(r.Context(), u.ID, role == "COACH", when == "upcoming", limit, offset)
+	items := make([]Booking, len(rows))
+	for i, row := range rows {
+		items[i] = toBooking(row, h.refs)
+	}
+	respond(w, r, http.StatusOK, map[string]any{"items": items, "total": total}, err)
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) {
+	if b, _, ok := h.participantBooking(w, r); ok {
+		respond(w, r, http.StatusOK, toBooking(b, h.refs), nil)
+	}
+}
+
+func (h *Handler) accept(w http.ResponseWriter, r *http.Request) {
+	h.answer(w, r, change{to: confirmed, message: "Session accepted"})
+}
+
+func (h *Handler) decline(w http.ResponseWriter, r *http.Request) {
+	h.answer(w, r, change{to: declined, message: "Session declined"})
+}
+
+// answer is the coach's reply to a request.
+func (h *Handler) answer(w http.ResponseWriter, r *http.Request, c change) {
+	b, isCoach, ok := h.participantBooking(w, r)
+	if !ok {
+		return
+	}
+	if !isCoach {
+		apierror.Write(w, r, apierror.Forbidden("only the coach can answer a session request"))
+		return
+	}
+	c.byCoach, c.from = true, []string{pending}
+	h.apply(w, r, b, c)
+}
+
+func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
+	b, isCoach, ok := h.participantBooking(w, r)
+	if !ok {
+		return
+	}
+	h.apply(w, r, b, change{to: cancelled, from: []string{pending, confirmed}, byCoach: isCoach, message: "Session cancelled"})
+}
+
+// apply reads the optional {"reason": "..."} body and makes the change.
+func (h *Handler) apply(w http.ResponseWriter, r *http.Request, b sqlcgen.BookingDetail, c change) {
+	var body struct {
+		Reason string `json:"reason"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil && !errors.Is(err, io.EOF) {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	reason, err := trimmed("reason", body.Reason)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	c.reason = reason
+	after, err := h.repo.Apply(r.Context(), b, c)
+	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}
+
+// participantBooking loads the booking in the path and says which side the
+// caller is on. Anyone else gets a 403, as with threads.
+func (h *Handler) participantBooking(w http.ResponseWriter, r *http.Request) (b sqlcgen.BookingDetail, isCoach, ok bool) {
+	u, signedIn := auth.UserFromContext(r.Context())
+	if !signedIn {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return b, false, false
+	}
+	id, ok := pathID(w, r, "session not found")
+	if !ok {
+		return b, false, false
+	}
+	b, err := h.repo.Get(r.Context(), id)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return b, false, false
+	}
+	if u.ID != b.CoachUserID && u.ID != b.CoacheeUserID {
+		apierror.Write(w, r, apierror.Forbidden("this is not your session"))
+		return b, false, false
+	}
+	return b, u.ID == b.CoachUserID, true
+}
+
+func caller(w http.ResponseWriter, r *http.Request, role string) (auth.User, bool) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return auth.User{}, false
+	}
+	if !auth.HasRole(u, role) {
+		apierror.Write(w, r, apierror.Forbidden("you do not hold the "+role+" role"))
+		return auth.User{}, false
+	}
+	return u, true
+}
+
+func pathID(w http.ResponseWriter, r *http.Request, notFound string) (uuid.UUID, bool) {
+	id, err := uuid.Parse(chi.URLParam(r, "id"))
+	if err != nil {
+		apierror.Write(w, r, apierror.NotFound(notFound))
+		return uuid.Nil, false
+	}
+	return id, true
+}
+
+func trimmed(field, text string) (string, error) {
+	text = strings.TrimSpace(text)
+	if utf8.RuneCountInString(text) > maxTextLen {
+		return "", apierror.Validation(field + " is too long")
+	}
+	return text, nil
+}
+
+func pagination(r *http.Request) (limit, offset int32) {
+	limit = 20
+	if n, err := strconv.ParseInt(r.URL.Query().Get("limit"), 10, 32); err == nil && n > 0 {
+		limit = int32(min(n, 100))
+	}
+	if n, err := strconv.ParseInt(r.URL.Query().Get("offset"), 10, 32); err == nil && n > 0 {
+		offset = int32(n)
+	}
+	return limit, offset
+}
+
+func respond(w http.ResponseWriter, r *http.Request, status int, body any, err error) {
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_ = json.NewEncoder(w).Encode(body)
+}
