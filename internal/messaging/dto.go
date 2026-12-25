@@ -37,7 +37,7 @@ type ThreadStats struct {
 	Total   int64 `json:"total"`
 	Unread  int64 `json:"unread"`
 	Replied int64 `json:"replied"`
-	// ReplyRatePercent is null without any threads: "no data yet" is not 0%.
+	// ReplyRatePercent is null until a learner wrote something: "no data yet" is not 0%.
 	ReplyRatePercent *int `json:"replyRatePercent"`
 }
 

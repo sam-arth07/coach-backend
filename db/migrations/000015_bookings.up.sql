@@ -57,3 +57,16 @@ FROM bookings b
 JOIN coach_profiles cp ON cp.user_id = b.coach_user_id
 JOIN threads t ON t.coach_user_id = b.coach_user_id AND t.coachee_user_id = b.coachee_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = b.coachee_user_id;
+
+-- Messages the app writes itself, like "Session booked". Nobody has to answer
+-- them, and they are not an answer either.
+ALTER TABLE messages ADD COLUMN automatic BOOLEAN NOT NULL DEFAULT false;
+
+-- What a coach's reply rate is made of, for the coach's own numbers and for the
+-- ranking: of the conversations in which the learner wrote something, those in
+-- which the coach did too.
+CREATE VIEW thread_replies AS
+SELECT t.id AS thread_id, t.coach_user_id, t.unread_by_coach,
+       EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND NOT m.sender_is_coach AND NOT m.automatic) AS asked,
+       EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach AND NOT m.automatic) AS replied
+FROM threads t;

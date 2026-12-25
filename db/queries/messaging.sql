@@ -83,8 +83,8 @@ SELECT seq FROM messages WHERE thread_id = $1 AND id = $2;
 -- name: InsertMessage :one
 -- clock_timestamp(), not now(): the transaction may have waited for the lock.
 -- No row comes back for a request_id this sender already used in the thread.
-INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
-VALUES ($1, $2, $3, $4, clock_timestamp())
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, automatic, sent_at)
+VALUES ($1, $2, $3, $4, $5, clock_timestamp())
 ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
 RETURNING *;
 
@@ -92,7 +92,7 @@ RETURNING *;
 SELECT * FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3;
 
 -- name: HasCoachReply :one
-SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach = true) AS has_reply;
+SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach AND NOT automatic) AS has_reply;
 
 -- name: CoachProfileExistsForThread :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;
@@ -101,12 +101,10 @@ SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;
 SELECT availability_set FROM coach_profiles WHERE user_id = $1;
 
 -- name: GetCoachThreadStats :one
--- The coach home's numbers in one read. A thread counts as replied once the
--- coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+-- The coach home's numbers in one read.
 SELECT count(*) AS total,
-       count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
-FROM threads t
-WHERE t.coach_user_id = $1;
+       count(*) FILTER (WHERE unread_by_coach) AS unread,
+       count(*) FILTER (WHERE asked) AS asked,
+       count(*) FILTER (WHERE asked AND replied) AS replied
+FROM thread_replies
+WHERE coach_user_id = $1;

@@ -58,31 +58,35 @@ func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.
 
 const getCoachThreadStats = `-- name: GetCoachThreadStats :one
 SELECT count(*) AS total,
-       count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
-FROM threads t
-WHERE t.coach_user_id = $1
+       count(*) FILTER (WHERE unread_by_coach) AS unread,
+       count(*) FILTER (WHERE asked) AS asked,
+       count(*) FILTER (WHERE asked AND replied) AS replied
+FROM thread_replies
+WHERE coach_user_id = $1
 `
 
 type GetCoachThreadStatsRow struct {
 	Total   int64 `json:"total"`
 	Unread  int64 `json:"unread"`
+	Asked   int64 `json:"asked"`
 	Replied int64 `json:"replied"`
 }
 
-// The coach home's numbers in one read. A thread counts as replied once the
-// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+// The coach home's numbers in one read.
 func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error) {
 	row := q.db.QueryRow(ctx, getCoachThreadStats, coachUserID)
 	var i GetCoachThreadStatsRow
-	err := row.Scan(&i.Total, &i.Unread, &i.Replied)
+	err := row.Scan(
+		&i.Total,
+		&i.Unread,
+		&i.Asked,
+		&i.Replied,
+	)
 	return i, err
 }
 
 const getMessageByRequestID = `-- name: GetMessageByRequestID :one
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, automatic FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
 `
 
 type GetMessageByRequestIDParams struct {
@@ -102,6 +106,7 @@ func (q *Queries) GetMessageByRequestID(ctx context.Context, arg GetMessageByReq
 		&i.SentAt,
 		&i.Seq,
 		&i.RequestID,
+		&i.Automatic,
 	)
 	return i, err
 }
@@ -201,7 +206,7 @@ func (q *Queries) GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (Get
 }
 
 const hasCoachReply = `-- name: HasCoachReply :one
-SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach = true) AS has_reply
+SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach AND NOT automatic) AS has_reply
 `
 
 func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, error) {
@@ -212,10 +217,10 @@ func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, 
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
-VALUES ($1, $2, $3, $4, clock_timestamp())
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, automatic, sent_at)
+VALUES ($1, $2, $3, $4, $5, clock_timestamp())
 ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
-RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id
+RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id, automatic
 `
 
 type InsertMessageParams struct {
@@ -223,6 +228,7 @@ type InsertMessageParams struct {
 	SenderIsCoach bool        `json:"sender_is_coach"`
 	Text          string      `json:"text"`
 	RequestID     pgtype.UUID `json:"request_id"`
+	Automatic     bool        `json:"automatic"`
 }
 
 // clock_timestamp(), not now(): the transaction may have waited for the lock.
@@ -233,6 +239,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.SenderIsCoach,
 		arg.Text,
 		arg.RequestID,
+		arg.Automatic,
 	)
 	var i Message
 	err := row.Scan(
@@ -243,6 +250,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.SentAt,
 		&i.Seq,
 		&i.RequestID,
+		&i.Automatic,
 	)
 	return i, err
 }
@@ -267,7 +275,7 @@ func (q *Queries) InsertThreadIfNotExists(ctx context.Context, arg InsertThreadI
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, automatic FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
 `
 
 type ListMessagesAfterParams struct {
@@ -292,6 +300,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 			&i.SentAt,
 			&i.Seq,
 			&i.RequestID,
+			&i.Automatic,
 		); err != nil {
 			return nil, err
 		}
@@ -304,7 +313,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesByThread = `-- name: ListMessagesByThread :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, automatic FROM messages WHERE thread_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error) {
@@ -324,6 +333,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 			&i.SentAt,
 			&i.Seq,
 			&i.RequestID,
+			&i.Automatic,
 		); err != nil {
 			return nil, err
 		}

@@ -23,10 +23,9 @@ import (
 // transaction, so nobody has to open the sessions list to notice a change.
 // Implemented by internal/messaging.
 type Inbox interface {
-	// AddCoacheeMessage also starts the conversation if there is none, and
-	// refuses to when the coach paused new coachees.
-	AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
-	AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
+	// AddAutomaticMessage from a coachee also starts the conversation if there
+	// is none, and refuses to when the coach paused new coachees.
+	AddAutomaticMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, senderIsCoach bool, text string) error
 }
 
 // SessionDays keeps the days on the coach's public profile the same as the
@@ -241,7 +240,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		}
 		// First, because it locks the pair's conversation. The two checks after
 		// it then can't be passed twice by requests sent at the same moment.
-		if err := r.inbox.AddCoacheeMessage(ctx, tx, req.coachID, req.coacheeID, text); err != nil {
+		if err := r.inbox.AddAutomaticMessage(ctx, tx, req.coachID, req.coacheeID, false, text); err != nil {
 			return fmt.Errorf("tell the coach: %w", err)
 		}
 		if existing, err := r.findByRequestID(ctx, q, req); err != nil {
@@ -372,11 +371,7 @@ func (r *Repository) Cancel(ctx context.Context, b sqlcgen.BookingDetail, byCoac
 	err := r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
 		// The conversation is locked before the booking here and in Create, so
 		// the two can't wait for each other.
-		tell := r.inbox.AddCoacheeMessage
-		if byCoach {
-			tell = r.inbox.AddCoachMessage
-		}
-		if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
+		if err := r.inbox.AddAutomaticMessage(ctx, tx, b.CoachUserID, b.CoacheeUserID, byCoach, text); err != nil {
 			return fmt.Errorf("tell the other side: %w", err)
 		}
 		changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})

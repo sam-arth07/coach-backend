@@ -12,6 +12,7 @@ import (
 
 	"coach-backend/internal/booking"
 	"coach-backend/internal/coach"
+	"coach-backend/internal/messaging"
 )
 
 func hoursBody(days ...string) obj {
@@ -165,6 +166,30 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 		t.Errorf("past = %+v", got)
 	}
 	a.book(a.newLearner("Meera"), c, slot)
+}
+
+// Nobody has to answer a booking, and cancelling one is not an answer.
+func TestBookingsDoNotCountTowardsTheReplyRate(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	b := a.book(learner, c, a.slots(c)[0])
+	stats := func() (s messaging.ThreadStats) {
+		t.Helper()
+		a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &s)
+		return s
+	}
+	if got := stats(); got.Total != 1 || got.Unread != 1 || got.ReplyRatePercent != nil {
+		t.Errorf("stats after a booking = %+v, want no reply rate", got)
+	}
+	a.do(learner, "POST", "/threads/"+b.ThreadID+"/messages", obj{"text": "Do I need a mat?"}, http.StatusCreated, nil)
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+	if got := stats(); got.ReplyRatePercent == nil || *got.ReplyRatePercent != 0 {
+		t.Errorf("stats after an unanswered question = %+v, want 0%%", got)
+	}
+	a.do(c, "POST", "/threads/"+b.ThreadID+"/messages", obj{"text": "No"}, http.StatusCreated, nil)
+	if got := stats(); *got.ReplyRatePercent != 100 {
+		t.Errorf("stats after the answer = %+v, want 100%%", got)
+	}
 }
 
 func TestOneTimeGoesToOneLearner(t *testing.T) {

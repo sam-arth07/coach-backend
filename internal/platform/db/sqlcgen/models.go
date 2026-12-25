@@ -131,6 +131,7 @@ type Message struct {
 	SentAt        pgtype.Timestamptz `json:"sent_at"`
 	Seq           int64              `json:"seq"`
 	RequestID     pgtype.UUID        `json:"request_id"`
+	Automatic     bool               `json:"automatic"`
 }
 
 type ResponsivenessStat struct {
@@ -183,6 +184,14 @@ type Thread struct {
 	UnreadByCoach      bool               `json:"unread_by_coach"`
 	UnreadByCoachee    bool               `json:"unread_by_coachee"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+}
+
+type ThreadReply struct {
+	ThreadID      uuid.UUID `json:"thread_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	UnreadByCoach bool      `json:"unread_by_coach"`
+	Asked         bool      `json:"asked"`
+	Replied       bool      `json:"replied"`
 }
 
 type User struct {
