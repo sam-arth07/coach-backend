@@ -2,6 +2,8 @@ module coach-backend
 
 go 1.25.0
 
+toolchain go1.27.5
+
 require (
 	github.com/aws/aws-sdk-go-v2 v1.43.3
 	github.com/aws/aws-sdk-go-v2/credentials v1.19.33

@@ -3,6 +3,7 @@ package coachee
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -151,10 +152,5 @@ func TestPutProfile_HTTP_UnauthenticatedReturns401(t *testing.T) {
 }
 
 func isAPIError(err error, target **apierror.Error) bool {
-	apiErr, ok := err.(*apierror.Error)
-	if !ok {
-		return false
-	}
-	*target = apiErr
-	return true
+	return errors.As(err, target)
 }

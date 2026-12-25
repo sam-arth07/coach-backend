@@ -2,6 +2,7 @@ package coach
 
 import (
 	"fmt"
+	"math"
 
 	"coach-backend/internal/platform/apierror"
 )
@@ -40,6 +41,16 @@ func validateProfileWrite(p CoachProfile) error {
 		if pkg.MonthlyPrice < 0 {
 			return validationErrorf("packages[].monthlyPrice must not be negative")
 		}
+		if pkg.HourlyPrice > math.MaxInt32 || pkg.MonthlyPrice > math.MaxInt32 {
+			return validationErrorf("packages[] price is too large")
+		}
+	}
+	// These are Postgres integer columns.
+	if p.PricePerSession != nil && *p.PricePerSession > math.MaxInt32 {
+		return validationErrorf("pricePerSession is too large")
+	}
+	if p.ExperienceYears != nil && *p.ExperienceYears > math.MaxInt32 {
+		return validationErrorf("experienceYears is too large")
 	}
 	return nil
 }

@@ -1,0 +1,40 @@
+# Lint rules for the whole repo. Run with `make lint`; CI runs the same config.
+version: "2"
+
+linters:
+  default: standard # errcheck, govet, ineffassign, staticcheck, unused
+  enable:
+    - bodyclose # unclosed HTTP response bodies
+    - errorlint # err == X where errors.Is/As is needed (pgx wraps its errors)
+    - gosec # common security mistakes
+    - misspell
+    - nilerr # returning nil after checking err != nil
+    - noctx # outbound HTTP and SQL calls without a context
+    - unconvert
+  settings:
+    errcheck:
+      exclude-functions:
+        # Deferred clean-up. After a successful Commit, Rollback always returns
+        # ErrTxClosed, so its error carries no information.
+        - (github.com/jackc/pgx/v5.Tx).Rollback
+        - (*github.com/jackc/pgx/v5.Conn).Close
+    misspell:
+      ignore-rules: [instituto] # "Instituto Cervantes" in the seed data
+  exclusions:
+    generated: strict # sqlc output is checked by `sqlc diff` instead
+    rules:
+      - path: (_test\.go|/dbtest/)
+        linters: [gosec, noctx]
+
+formatters:
+  enable:
+    - gofmt
+    - goimports
+  settings:
+    goimports:
+      local-prefixes: [coach-backend]
+
+issues:
+  # Report everything; the defaults hide repeats.
+  max-issues-per-linter: 0
+  max-same-issues: 0
