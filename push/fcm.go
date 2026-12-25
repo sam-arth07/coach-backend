@@ -47,7 +47,10 @@ type FCM struct {
 // NewFCM takes the JSON key of a service account that may send messages:
 // Firebase console, Project settings, Service accounts, Generate new private key.
 func NewFCM(serviceAccountJSON []byte) (*FCM, error) {
-	creds, err := google.CredentialsFromJSONWithType(context.Background(), serviceAccountJSON, google.ServiceAccount,
+	// Access tokens are fetched without the context of a send, so the time limit
+	// has to be on the client. Without one, a stalled fetch would stop all sending.
+	ctx := context.WithValue(context.Background(), oauth2.HTTPClient, &http.Client{Timeout: attemptTimeout})
+	creds, err := google.CredentialsFromJSONWithType(ctx, serviceAccountJSON, google.ServiceAccount,
 		"https://www.googleapis.com/auth/firebase.messaging")
 	if err != nil {
 		return nil, fmt.Errorf("push: read service account: %w", err)
@@ -55,7 +58,7 @@ func NewFCM(serviceAccountJSON []byte) (*FCM, error) {
 	if creds.ProjectID == "" {
 		return nil, errors.New("push: service account has no project_id")
 	}
-	client := oauth2.NewClient(context.Background(), creds.TokenSource)
+	client := oauth2.NewClient(ctx, creds.TokenSource)
 	client.Timeout = attemptTimeout
 	return &FCM{
 		url:    "https://fcm.googleapis.com/v1/projects/" + creds.ProjectID + "/messages:send",
