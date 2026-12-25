@@ -44,6 +44,10 @@ func (repo *Repository) Middleware() func(http.Handler) http.Handler {
 	}
 }
 
+// errAccountDeleted has a code of its own, so an app that lost the answer to its
+// deletion can tell from trying again that it worked.
+var errAccountDeleted = apierror.New(http.StatusUnauthorized, "ACCOUNT_DELETED", "this account was deleted")
+
 func (repo *Repository) syncUser(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		claims, ok := clerk.SessionClaimsFromContext(r.Context())
@@ -74,7 +78,7 @@ func (repo *Repository) provisionFromClerk(ctx context.Context, clerkUserID stri
 		return User{}, fmt.Errorf("is account being deleted: %w", err)
 	}
 	if deleting {
-		return User{}, apierror.ErrUnauthorized
+		return User{}, errAccountDeleted
 	}
 
 	cu, err := clerkuser.Get(ctx, clerkUserID)

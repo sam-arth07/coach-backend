@@ -61,7 +61,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   Upcoming sessions are cancelled with a chat message. So `ON DELETE CASCADE` on users never fires: a package that
   stores anything about a person needs an `EraseUser` and a place in the list in `cmd/api/main.go`. Clerk and the
   photos are deleted right after the transaction and again 15 minutes later by the scheduler, which is also what
-  retries a failure. Messaging someone who is gone is a 409 `ACCOUNT_DELETED`; `accountDeleted` on a thread says so upfront.
+  retries a failure. Until then the session's token gets a 401 `ACCOUNT_DELETED`, which tells the app that a
+  `DELETE /me` whose answer got lost did work. Messaging someone who is gone is a 409 `ACCOUNT_DELETED`; `accountDeleted` on a thread says so upfront.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 

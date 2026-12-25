@@ -157,7 +157,11 @@ func TestOldSessionCannotBringTheAccountBack(t *testing.T) {
 	a.do(u, "DELETE", "/me", nil, http.StatusNoContent, nil)
 
 	a.do(u, "GET", "/me", nil, http.StatusUnauthorized, nil)
-	a.do(u, "DELETE", "/me", nil, http.StatusUnauthorized, nil)
+	var refused struct{ Code string }
+	a.do(u, "DELETE", "/me", nil, http.StatusUnauthorized, &refused)
+	if refused.Code != "ACCOUNT_DELETED" {
+		t.Errorf("code = %q", refused.Code)
+	}
 	if n := a.count("users"); n != 1 {
 		t.Fatalf("%d users, want only the deleted one", n)
 	}
