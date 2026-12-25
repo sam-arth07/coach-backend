@@ -97,8 +97,8 @@ is `DATABASE_URL`.
 
 There is no migration step. The API applies pending migrations before it starts serving, so a
 deploy whose migration fails never goes live and Render keeps the previous version running.
-`schema_migrations` is then marked dirty and every start is refused until someone looks: check what
-the migration left behind, then run `migrate ... force <last good version>` and deploy the fix.
+`schema_migrations` is then marked dirty: the previous version can still restart, but builds with that
+migration refuse to start until someone looks. Check what the migration left behind, then run `migrate ... force <last good version>` and deploy the fix.
 Rolling back to an older build is fine; it leaves a newer database alone. That only works if a
 migration keeps the previous version running, so drop or rename a column one deploy after the code
 stops using it.

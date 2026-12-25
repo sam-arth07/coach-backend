@@ -20,7 +20,8 @@ import (
 // mixed, and takes a database lock, so two instances can start at once.
 //
 // A database that is ahead of this build is left alone: that is what rolling
-// back a deploy looks like.
+// back a deploy looks like. So is a newer build whose migration failed (dirty):
+// this one must still be able to restart, or a failed deploy takes the API down.
 func Migrate(databaseURL string, files fs.FS, log *slog.Logger) (err error) {
 	connCfg, err := pgx.ParseConfig(directURL(databaseURL))
 	if err != nil {
@@ -55,8 +56,8 @@ func Migrate(databaseURL string, files fs.FS, log *slog.Logger) (err error) {
 	if err != nil && !errors.Is(err, migrate.ErrNilVersion) {
 		return fmt.Errorf("read schema version: %w", err)
 	}
-	if !dirty && before > latest {
-		log.Warn("database is ahead of this build, not migrating", "database", before, "build", latest)
+	if before > latest {
+		log.Warn("database is ahead of this build, not migrating", "database", before, "build", latest, "dirty", dirty)
 		return nil
 	}
 

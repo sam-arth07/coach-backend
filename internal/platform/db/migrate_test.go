@@ -68,6 +68,28 @@ func TestMigrateLeavesNewerDatabaseAlone(t *testing.T) {
 	}
 }
 
+func TestFailedMigrationStopsOnlyTheNewBuild(t *testing.T) {
+	pool := dbtest.NewEmpty(t)
+	url := dbtest.URL(t, pool)
+	log := slog.New(slog.DiscardHandler)
+	first := &fstest.MapFile{Data: []byte("CREATE TABLE live ()")}
+	current := fstest.MapFS{"000001_live.up.sql": first}
+	next := fstest.MapFS{"000001_live.up.sql": first, "000002_broken.up.sql": {Data: []byte("SELECT nope")}}
+
+	if err := db.Migrate(url, current, log); err != nil {
+		t.Fatal(err)
+	}
+	if err := db.Migrate(url, next, log); err == nil {
+		t.Fatal("want the broken migration to fail")
+	}
+	if err := db.Migrate(url, current, log); err != nil {
+		t.Errorf("the build that was live can't restart: %v", err)
+	}
+	if err := db.Migrate(url, next, log); err == nil {
+		t.Error("the new build must keep refusing to start")
+	}
+}
+
 func TestMigrateReportsFailure(t *testing.T) {
 	pool := dbtest.NewEmpty(t)
 	url := dbtest.URL(t, pool)
