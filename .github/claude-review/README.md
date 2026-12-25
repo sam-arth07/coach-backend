@@ -5,7 +5,8 @@
 | When | What happens |
 |---|---|
 | A pull request is opened, reopened, marked ready or pushed to | A new agent runs `/engineering:code-review`, posts one review with inline comments, and sets the `Claude review` status on that commit. A commit that already has a review is skipped. |
-| A pull request closes | A second agent looks at which comments were fixed, rejected or missed, and updates the learnings. |
+| Once an hour | Open pull requests from bots such as Dependabot, whose newest commit has no review yet, get one. |
+| A pull request closes | A second agent looks at which comments were fixed, rejected or missed, and updates the learnings. Those from bots are left out, since version bumps rarely teach anything. |
 | You run the workflow by hand with a pull request number | The pull request is reviewed again. |
 
 The learnings are in `LEARNINGS.md` on the `review-learnings` branch, which has no code.
@@ -24,18 +25,17 @@ GitHub does not enforce this unless `Claude review` is a required status check. 
 branch in this repository that edits `.github/workflows/` could set the status itself, so
 read the workflow changes of such a pull request yourself. This gap is open, not accepted.
 
-Pull requests from forks,
-and from bots other than Dependabot, are not reviewed by themselves. After looking at one, you
-can start its review by hand.
+Pull requests from forks
+are not reviewed by themselves. After looking at one, you can start its review by hand.
 
 ## Setup
 
 1. Run `claude setup-token` in a terminal, signed in to your Claude subscription.
 2. Add the token as a repository secret named `CLAUDE_CODE_OAUTH_TOKEN`. Until then the
    workflow passes with a warning and reviews nothing.
-3. For Dependabot's pull requests, add the same token as a Dependabot secret too (Settings >
-   Secrets and variables > Dependabot), because their runs cannot read the one from step 2.
-   Without it, start those reviews by hand.
+
+Do not add the token as a Dependabot secret. Dependabot's pull requests can update the actions
+used here, and its runs would then execute the new version with the token before anyone read it.
 
 Reviews count toward that subscription's usage limits. The model is Sonnet unless you set a
 repository variable named `CLAUDE_REVIEW_MODEL`.

@@ -102,6 +102,31 @@ class ReviewTest(unittest.TestCase):
         self.assertEqual(calls[2]["state"], "failure")
 
 
+class BotReviewsTest(unittest.TestCase):
+    def test_starts_only_missing_reviews_of_our_bots(self):
+        def pull(number, kind="Bot", owner="o/r"):
+            return {
+                "number": number,
+                "user": {"type": kind},
+                "head": {"sha": f"sha{number}", "repo": owner and {"full_name": owner}},
+                "base": {"repo": {"default_branch": "master"}},
+            }
+
+        pulls = [pull(1), pull(2), pull(3, kind="User"), pull(4, owner="x/r"), pull(5, owner=None)]
+        started = []
+
+        def api(method, path, body=None):
+            if method == "POST":
+                started.append(body)
+            return {"statuses": [{"context": review.STATUS}] if "sha2" in path else [{"context": "other"}]}
+
+        with mock.patch.object(review, "api", api), mock.patch.object(
+            review, "api_list", lambda _: pulls
+        ), mock.patch.dict(os.environ, GITHUB_REPOSITORY="o/r"):
+            review.start_bot_reviews()
+        self.assertEqual(started, [{"ref": "master", "inputs": {"pr": "1"}}])
+
+
 class VerdictTest(unittest.TestCase):
     BLOCKERS = [{"id": "comment-1", "path": "a.kt", "line": 2, "body": "x"}]
 

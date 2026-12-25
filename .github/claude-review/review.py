@@ -3,7 +3,7 @@
 The agent only reads files and returns JSON. This script prepares what it reads and acts on
 what it returns, so the agent itself never holds a tool that can post, push or run code.
 
-Commands: review-context, post-review, learn-context, save-learnings.
+Commands: review-context, post-review, start-bot-reviews, learn-context, save-learnings.
 Tests: python3 -m unittest discover -s .github/claude-review
 """
 
@@ -48,7 +48,7 @@ def api(method, path, body=None, raw=False):
     )
     with urllib.request.urlopen(request, timeout=60) as response:
         data = response.read().decode()
-    return data if raw else json.loads(data)
+    return data if raw else json.loads(data or "null")
 
 
 def api_list(path):
@@ -390,6 +390,22 @@ def post_review():
     print(posted["html_url"])
 
 
+def start_bot_reviews():
+    for pr in api_list(f"repos/{repo()}/pulls"):
+        ours = pr["head"]["repo"] and pr["head"]["repo"]["full_name"] == repo()
+        if pr["user"]["type"] != "Bot" or not ours:
+            continue
+        found = api("GET", f"repos/{repo()}/commits/{pr['head']['sha']}/status?per_page=100")["statuses"]
+        if any(status["context"] == STATUS for status in found):
+            continue
+        print(f"Starting a review of pull request {pr['number']}")
+        api(
+            "POST",
+            f"repos/{repo()}/actions/workflows/claude-review.yml/dispatches",
+            {"ref": pr["base"]["repo"]["default_branch"], "inputs": {"pr": str(pr["number"])}},
+        )
+
+
 def learn_context():
     pr, talk = api("GET", pull()), discussion()
     if not talk["inline_comments"] and not talk["reviews"]:
@@ -413,6 +429,7 @@ if __name__ == "__main__":
     {
         "review-context": review_context,
         "post-review": post_review,
+        "start-bot-reviews": start_bot_reviews,
         "learn-context": learn_context,
         "save-learnings": save_learnings,
     }[sys.argv[1]]()
