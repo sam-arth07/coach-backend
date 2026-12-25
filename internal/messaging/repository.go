@@ -21,12 +21,19 @@ import (
 // flows here (send, create-or-append) must run more
 // than one statement atomically — see the pool.Begin usages below.
 type Repository struct {
-	pool *pgxpool.Pool
-	q    *sqlcgen.Queries
+	pool     *pgxpool.Pool
+	q        *sqlcgen.Queries
+	notifier Notifier
 }
 
-func NewRepository(pool *pgxpool.Pool) *Repository {
-	return &Repository{pool: pool, q: sqlcgen.New(pool)}
+func NewRepository(pool *pgxpool.Pool, notifier Notifier) *Repository {
+	return &Repository{pool: pool, q: sqlcgen.New(pool), notifier: notifier}
+}
+
+// Notifier tells the other side about a new message, inside the transaction
+// that adds it. Implemented by internal/notification.
+type Notifier interface {
+	MessageAdded(ctx context.Context, tx pgx.Tx, thread ThreadWithNames, senderIsCoach bool) error
 }
 
 // errCoachNotAccepting answers an attempt to start a conversation with a coach
@@ -222,7 +229,7 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 	}
 	defer tx.Rollback(ctx)
 
-	msg, err = appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text, requestID)
+	msg, err = r.appendMessage(ctx, tx, threadID, senderIsCoach, text, requestID)
 	if errors.Is(err, errAlreadySent) {
 		// Undo the thread's new preview and unread flag along with it.
 		if err := tx.Rollback(ctx); err != nil {
@@ -249,10 +256,11 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 // The caller must roll back.
 var errAlreadySent = errors.New("message was already sent")
 
-// appendMessage is the only way a message gets into a thread. qtx must be in a
-// transaction: updating the thread first is what keeps messages in order, see
-// MarkThreadMessaged in the queries.
-func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (sqlcgen.Message, error) {
+// appendMessage is the only way a message gets into a thread, so the other side
+// is always notified. It needs the transaction: updating the thread first is
+// what keeps messages in order, see MarkThreadMessaged in the queries.
+func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (sqlcgen.Message, error) {
+	qtx := r.q.WithTx(tx)
 	if err := qtx.MarkThreadMessaged(ctx, sqlcgen.MarkThreadMessagedParams{
 		ID:            threadID,
 		Preview:       truncatePreview(text),
@@ -271,6 +279,13 @@ func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID
 	}
 	if err != nil {
 		return sqlcgen.Message{}, fmt.Errorf("insert message: %w", err)
+	}
+	thread, err := qtx.GetThreadWithNamesByID(ctx, threadID)
+	if err != nil {
+		return sqlcgen.Message{}, fmt.Errorf("get thread: %w", err)
+	}
+	if err := r.notifier.MessageAdded(ctx, tx, fromGetThreadWithNamesByIDRow(thread), senderIsCoach); err != nil {
+		return sqlcgen.Message{}, fmt.Errorf("notify: %w", err)
 	}
 	return msg, nil
 }
@@ -337,7 +352,7 @@ func (r *Repository) AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID
 	if err != nil {
 		return fmt.Errorf("find thread: %w", err)
 	}
-	_, err = appendMessage(ctx, qtx, threadID, true, text, pgtype.UUID{})
+	_, err = r.appendMessage(ctx, tx, threadID, true, text, pgtype.UUID{})
 	return err
 }
 
@@ -379,7 +394,7 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 		}
 	}
 
-	if _, err := appendMessage(ctx, qtx, threadID, false, text, pgtype.UUID{}); err != nil {
+	if _, err := r.appendMessage(ctx, tx, threadID, false, text, pgtype.UUID{}); err != nil {
 		return uuid.UUID{}, false, err
 	}
 	return threadID, created, nil

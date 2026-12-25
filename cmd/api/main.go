@@ -23,6 +23,7 @@ import (
 	"coach-backend/internal/jobs"
 	"coach-backend/internal/media"
 	"coach-backend/internal/messaging"
+	"coach-backend/internal/notification"
 	"coach-backend/internal/platform/config"
 	"coach-backend/internal/platform/db"
 	"coach-backend/internal/platform/featureflag"
@@ -30,6 +31,7 @@ import (
 	"coach-backend/internal/platform/logger"
 	"coach-backend/internal/platform/storage"
 	"coach-backend/internal/review"
+	"coach-backend/push"
 )
 
 func main() {
@@ -83,12 +85,26 @@ func run() error {
 
 	clerk.SetKey(cfg.ClerkSecretKey)
 	authRepo := auth.NewRepository(pool)
-	messagingRepo := messaging.NewRepository(pool)
+	pushSender, err := pushSender(cfg)
+	if err != nil {
+		return err
+	}
+	log.Info("push notifications", "enabled", pushSender != nil)
+	pushService := push.New(pool, pushSender, log)
+	messagingRepo := messaging.NewRepository(pool, notification.NewNotifier(pushService))
 	coachRepo := coach.NewRepository(pool, photoRefs)
 
 	responsivenessJob := jobs.NewResponsivenessJob(pool)
 	scheduler := jobs.NewScheduler(responsivenessJob)
 	scheduler.Start()
+
+	pushCtx, stopPush := context.WithCancel(context.Background())
+	defer stopPush()
+	pushDone := make(chan struct{})
+	go func() {
+		defer close(pushDone)
+		pushService.Run(pushCtx)
+	}()
 
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
@@ -99,12 +115,13 @@ func run() error {
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
 		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
+		notification.NewHandler(pushService, authRepo),
 		admin.NewHandler(pool, cfg.AdminAPIKey),
 	)
 
 	srv := &http.Server{
 		Addr:              ":" + cfg.Port,
-		Handler:           router,
+		Handler:           pushService.Middleware(router),
 		ReadHeaderTimeout: 10 * time.Second,
 	}
 
@@ -121,8 +138,19 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), cfg.ShutdownTimeout)
 	defer cancel()
 	err = srv.Shutdown(shutdownCtx)
-	scheduler.Stop() // must run before the deferred pool.Close() above
+	// Both must be done before the deferred pool.Close() above.
+	scheduler.Stop()
+	stopPush()
+	<-pushDone
 	return err
+}
+
+// pushSender returns nil when no key is set, which turns push off.
+func pushSender(cfg config.Config) (push.Sender, error) {
+	if cfg.FCMServiceAccountJSON == "" {
+		return nil, nil //nolint:nilnil // documented above
+	}
+	return push.NewFCM([]byte(cfg.FCMServiceAccountJSON))
 }
 
 func photoStore(cfg config.Config) (storage.Store, error) {

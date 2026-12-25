@@ -1,0 +1,93 @@
+package push
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+)
+
+func TestFCMRequest(t *testing.T) {
+	var got map[string]any
+	server := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) {
+		body, _ := io.ReadAll(r.Body)
+		if err := json.Unmarshal(body, &got); err != nil {
+			t.Error(err)
+		}
+	}))
+	defer server.Close()
+	fcm := &FCM{url: server.URL, client: server.Client()}
+	err := fcm.Send(context.Background(), "device", Message{
+		Title: "Asha", Body: "See you at 5", CollapseKey: "chat-1", Data: map[string]string{"threadId": "1"},
+	}, 90*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	message := got["message"].(map[string]any)
+	android := message["android"].(map[string]any)
+	apns := message["apns"].(map[string]any)["headers"].(map[string]any)
+	for name, pair := range map[string][2]any{
+		"fid":              {message["fid"], "device"},
+		"body":             {message["notification"].(map[string]any)["body"], "See you at 5"},
+		"data":             {message["data"].(map[string]any)["threadId"], "1"},
+		"android priority": {android["priority"], "HIGH"},
+		"android ttl":      {android["ttl"], "90s"},
+		"android tag":      {android["notification"].(map[string]any)["tag"], "chat-1"},
+		"apns collapse id": {apns["apns-collapse-id"], "chat-1"},
+	} {
+		if pair[0] != pair[1] {
+			t.Errorf("%s = %v, want %v", name, pair[0], pair[1])
+		}
+	}
+}
+
+func TestFCMErrors(t *testing.T) {
+	detail := func(s string) string { return `{"error":{"message":"m","details":[` + s + `]}}` }
+	retry := errors.New("retry")
+	tests := []struct {
+		name       string
+		status     int
+		retryAfter string
+		body       string
+		want       error
+		wantAfter  time.Duration
+	}{
+		{"uninstalled", 404, "", detail(`{"errorCode":"UNREGISTERED"}`), ErrUnregistered, 0},
+		{"not a device id", 400, "", detail(`{"errorCode":"INVALID_ARGUMENT"},{"fieldViolations":[{"field":"message.fid"}]}`), ErrUnregistered, 0},
+		{"bad message", 400, "", detail(`{"errorCode":"INVALID_ARGUMENT"}`), ErrRejected, 0},
+		{"other Firebase project", 403, "", detail(`{"errorCode":"SENDER_ID_MISMATCH"}`), ErrRejected, 0},
+		{"unknown project", 404, "", detail(``), retry, 0},
+		{"wrong key", 401, "", detail(`{"errorCode":"THIRD_PARTY_AUTH_ERROR"}`), retry, 0},
+		{"over quota", 429, "", detail(`{"errorCode":"QUOTA_EXCEEDED"}`), retry, time.Minute},
+		{"overloaded", 503, "120", `<html>`, retry, 2 * time.Minute},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			err := fcmError(tt.status, http.Header{"Retry-After": {tt.retryAfter}}, []byte(tt.body))
+			var retryErr *RetryError
+			if errors.As(err, &retryErr) {
+				if tt.want != retry || retryErr.After != tt.wantAfter { //nolint:errorlint // comparing a marker
+					t.Fatalf("retry after %v, want %v after %v", retryErr.After, tt.want, tt.wantAfter)
+				}
+			} else if !errors.Is(err, tt.want) {
+				t.Fatalf("got %v, want %v", err, tt.want)
+			}
+		})
+	}
+}
+
+func TestBackoffGrowsToItsLimit(t *testing.T) {
+	if got := backoff(1); got < minBackoff || got > minBackoff*3/2 {
+		t.Errorf("first wait = %v", got)
+	}
+	for _, attempts := range []int{9, 100} {
+		if got := backoff(attempts); got < maxBackoff || got > maxBackoff*3/2 {
+			t.Errorf("wait after %d attempts = %v", attempts, got)
+		}
+	}
+}

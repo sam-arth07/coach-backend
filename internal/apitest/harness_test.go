@@ -14,6 +14,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"log"
+	"log/slog"
 	"math/big"
 	"net/http"
 	"net/http/httptest"
@@ -32,10 +33,12 @@ import (
 	"coach-backend/internal/interest"
 	"coach-backend/internal/media"
 	"coach-backend/internal/messaging"
+	"coach-backend/internal/notification"
 	"coach-backend/internal/platform/db/dbtest"
 	"coach-backend/internal/platform/httpserver"
 	"coach-backend/internal/platform/storage"
 	"coach-backend/internal/review"
+	"coach-backend/push"
 )
 
 const signingKeyID = "test-key"
@@ -85,6 +88,8 @@ func sessionToken(t *testing.T, clerkUserID string) string {
 type api struct {
 	t       *testing.T
 	pool    *pgxpool.Pool
+	push    *push.Service
+	pushes  pushRecorder
 	handler http.Handler
 }
 
@@ -93,14 +98,16 @@ func newAPI(t *testing.T) *api {
 	t.Parallel()
 	pool := dbtest.New(t)
 	authRepo := auth.NewRepository(pool)
-	messagingRepo := messaging.NewRepository(pool)
+	pushes := make(pushRecorder, 100)
+	pushService := push.New(pool, pushes, slog.Default())
+	messagingRepo := messaging.NewRepository(pool, notification.NewNotifier(pushService))
 	photos, err := storage.NewDisk(t.TempDir())
 	if err != nil {
 		t.Fatal(err)
 	}
 	photoRefs := storage.NewRefs("")
 	coachRepo := coach.NewRepository(pool, photoRefs)
-	return &api{t: t, pool: pool, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
+	return &api{t: t, pool: pool, push: pushService, pushes: pushes, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
 		coach.NewHandler(coachRepo, authRepo),
 		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
@@ -109,7 +116,33 @@ func newAPI(t *testing.T) *api {
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
 		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
+		notification.NewHandler(pushService, authRepo),
 	)}
+}
+
+type sentPush struct {
+	device string
+	push.Message
+}
+
+type pushRecorder chan sentPush
+
+func (p pushRecorder) Send(_ context.Context, deviceID string, m push.Message, _ time.Duration) error {
+	p <- sentPush{deviceID, m}
+	return nil
+}
+
+// sentPushes sends what is queued and returns it.
+func (a *api) sentPushes() []sentPush {
+	a.t.Helper()
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	a.push.Run(ctx)
+	var sent []sentPush
+	for len(a.pushes) > 0 {
+		sent = append(sent, <-a.pushes)
+	}
+	return sent
 }
 
 // user is a signed-in caller. A nil *user makes an anonymous request.
