@@ -6,5 +6,11 @@ import "math"
 // values are clamped rather than wrapped to an unrelated number;
 // validateProfileWrite rejects them before they get here.
 func toInt32(n int) int32 {
-	return int32(min(max(n, math.MinInt32), math.MaxInt32))
+	if n > math.MaxInt32 {
+		return math.MaxInt32
+	}
+	if n < math.MinInt32 {
+		return math.MinInt32
+	}
+	return int32(n)
 }

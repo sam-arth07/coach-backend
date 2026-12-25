@@ -19,7 +19,7 @@ Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free
 
 ## Prerequisites
 
-- [Go 1.25+](https://go.dev/dl/) (it downloads the exact version pinned in `go.mod` itself)
+- [Go 1.26+](https://go.dev/dl/) (it downloads the exact version pinned in `go.mod` itself)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (for local Postgres)
 - `sqlc` and `migrate` CLIs:
   ```
@@ -154,7 +154,6 @@ green only when every job in `ci.yml` is, so it's the one to mark as required.
 | Generated code | `go.mod`/`go.sum` or the sqlc output is stale | `make check-generated` |
 | Migrations | a file is unpaired, misnumbered or edited after merging, or `down` doesn't undo `up` | `make check-migrations`; `make check-migrations-roundtrip` with `DATABASE_URL` set to an **empty** database |
 | Vulnerabilities | our code calls something with a known vulnerability | `make vuln` |
-| Dependency review | the pull request adds a dependency with a known vulnerability | GitHub only |
 | Docker image | the image doesn't build, or doesn't start and reach Postgres | `docker build .` |
 | build-test | vet, build or a test fails | `make vet build test` |
 

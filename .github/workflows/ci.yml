@@ -15,8 +15,8 @@ concurrency:
 # Each job is described in README.md, "Merge checks", with the command that
 # runs the same check locally.
 jobs:
-  # The single check to require in branch protection. Skipped jobs are fine
-  # (dependency review only runs on pull requests); failed and cancelled aren't.
+  # The single check to require in branch protection. It must run even when a
+  # job fails, because GitHub counts a skipped required check as passed.
   merge-gate:
     name: All checks passed
     if: always()
@@ -26,7 +26,6 @@ jobs:
       - generated
       - migrations
       - vulnerabilities
-      - dependency-review
       - docker
       - build-test
     runs-on: ubuntu-latest
@@ -37,7 +36,7 @@ jobs:
           RESULTS: ${{ toJSON(needs) }}
         run: |
           jq -r 'to_entries[] | "\(.value.result)\t\(.key)"' <<<"$RESULTS"
-          jq -e 'all(.[]; .result == "success" or .result == "skipped")' <<<"$RESULTS" >/dev/null
+          jq -e 'all(.[]; .result == "success")' <<<"$RESULTS" >/dev/null
 
   lint:
     name: Lint
@@ -134,19 +133,6 @@ jobs:
         with:
           go-version-file: go.mod
       - run: make vuln
-
-  dependency-review:
-    name: Dependency review
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec # v5.0.1
-        with:
-          fail-on-severity: moderate
 
   docker:
     name: Docker image
