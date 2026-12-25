@@ -69,30 +69,8 @@ func TestParticipantRole_SameIDForBothSides(t *testing.T) {
 	}
 }
 
-// --- unreadFlagsAfterMessage / unreadForViewer: supporting logic for the
-// same read/unread correctness guarantees, cheap to pin down alongside the
-// above. ---
-
-func TestUnreadFlagsAfterMessage(t *testing.T) {
-	tests := []struct {
-		name                string
-		senderIsCoach       bool
-		wantUnreadByCoach   bool
-		wantUnreadByCoachee bool
-	}{
-		{"coach sends -> coach caught up, coachee has something new", true, false, true},
-		{"coachee sends -> coachee caught up, coach has something new", false, true, false},
-	}
-	for _, tt := range tests {
-		t.Run(tt.name, func(t *testing.T) {
-			gotCoach, gotCoachee := unreadFlagsAfterMessage(tt.senderIsCoach)
-			if gotCoach != tt.wantUnreadByCoach || gotCoachee != tt.wantUnreadByCoachee {
-				t.Errorf("unreadFlagsAfterMessage(%v) = (%v, %v), want (%v, %v)",
-					tt.senderIsCoach, gotCoach, gotCoachee, tt.wantUnreadByCoach, tt.wantUnreadByCoachee)
-			}
-		})
-	}
-}
+// --- unreadForViewer: supporting logic for the same read/unread correctness
+// guarantees, cheap to pin down alongside the above. ---
 
 func TestUnreadForViewer(t *testing.T) {
 	tests := []struct {

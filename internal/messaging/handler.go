@@ -136,8 +136,11 @@ func parseThreadID(r *http.Request) (uuid.UUID, error) {
 	return id, nil
 }
 
-// getMessages handles GET /threads/{id}/messages. Side effect (guide §5.7):
-// marks the thread read for the caller's own side only.
+// getMessages handles GET /threads/{id}/messages?after=<message id>. Without
+// after it returns the whole conversation, with it only what came later.
+// Clients must take after from an earlier response of this endpoint, not from
+// sendMessage: a reply that arrived just before their own message would be skipped.
+// Side effect (guide §5.7): marks the thread read for the caller's own side only.
 func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
 	u, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -165,7 +168,17 @@ func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msgs, err := h.repo.MarkReadAndListMessages(r.Context(), threadID, isCoach)
+	var after *uuid.UUID
+	if v := r.URL.Query().Get("after"); v != "" {
+		id, err := uuid.Parse(v)
+		if err != nil {
+			apierror.Write(w, r, apierror.Validation("after must be a message id"))
+			return
+		}
+		after = &id
+	}
+
+	msgs, err := h.repo.MarkReadAndListMessages(r.Context(), threadID, isCoach, after)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

@@ -69,6 +69,7 @@ type Querier interface {
 	// See CLAUDE.md "Ownership boundary example".
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
+	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
 	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
 	GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThreadIDByCoachAndCoacheeParams) (uuid.UUID, error)
 	GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error)
@@ -81,6 +82,7 @@ type Querier interface {
 	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
 	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
 	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
+	// clock_timestamp(), not now(): the transaction may have waited for the lock.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
@@ -100,6 +102,7 @@ type Querier interface {
 	// for list endpoints (many coach ids at once, N+1-avoiding) and single-coach
 	// lookups (a one-element slice) — same query either way.
 	ListMediaByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListMediaByCoachIDsRow, error)
+	ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]Message, error)
 	ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error)
 	// Raw per-review ratings (rating is a real NOT NULL column, no aggregate) —
 	// Repository averages these in Go per coach_user_id and reports rating=nil
@@ -111,15 +114,18 @@ type Querier interface {
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
 	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
+	// Run this before InsertMessage in the same transaction. It locks the thread
+	// row, so messages in one thread commit in seq order. Without that, a reader
+	// could see seq 5, move its cursor past it, and never be given a late seq 4.
+	//
+	// Only the other side becomes unread. The sender's own flag stays as it was:
+	// a message may have arrived that they haven't been shown yet.
+	MarkThreadMessaged(ctx context.Context, arg MarkThreadMessagedParams) error
+	// Open chats call this every few seconds, so it writes only on a change.
 	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
-	UpdateThreadAfterMessage(ctx context.Context, arg UpdateThreadAfterMessageParams) error
-	// For a coachee message sent from outside the open conversation (send
-	// interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
-	// unread_by_coachee alone: they may still have a coach reply they haven't seen.
-	UpdateThreadAfterOutreach(ctx context.Context, arg UpdateThreadAfterOutreachParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
 	// subcategory, delivery_mode and location keep their stored value unless the
 	// matching set_* flag says the client sent the field. Losing delivery_mode

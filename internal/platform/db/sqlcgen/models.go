@@ -78,6 +78,7 @@ type Message struct {
 	SenderIsCoach bool               `json:"sender_is_coach"`
 	Text          string             `json:"text"`
 	SentAt        pgtype.Timestamptz `json:"sent_at"`
+	Seq           int64              `json:"seq"`
 }
 
 type ResponsivenessStat struct {

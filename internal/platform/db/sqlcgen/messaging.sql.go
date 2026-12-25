@@ -45,6 +45,22 @@ func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.
 	return count, err
 }
 
+const getMessageSeq = `-- name: GetMessageSeq :one
+SELECT seq FROM messages WHERE thread_id = $1 AND id = $2
+`
+
+type GetMessageSeqParams struct {
+	ThreadID uuid.UUID `json:"thread_id"`
+	ID       uuid.UUID `json:"id"`
+}
+
+func (q *Queries) GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error) {
+	row := q.db.QueryRow(ctx, getMessageSeq, arg.ThreadID, arg.ID)
+	var seq int64
+	err := row.Scan(&seq)
+	return seq, err
+}
+
 const getThreadByID = `-- name: GetThreadByID :one
 SELECT id, coach_user_id, coachee_user_id, last_message_preview, last_message_at, unread_by_coach, unread_by_coachee, created_at FROM threads WHERE id = $1
 `
@@ -135,9 +151,9 @@ func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, 
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text)
-VALUES ($1, $2, $3)
-RETURNING id, thread_id, sender_is_coach, text, sent_at
+INSERT INTO messages (thread_id, sender_is_coach, text, sent_at)
+VALUES ($1, $2, $3, clock_timestamp())
+RETURNING id, thread_id, sender_is_coach, text, sent_at, seq
 `
 
 type InsertMessageParams struct {
@@ -146,6 +162,7 @@ type InsertMessageParams struct {
 	Text          string    `json:"text"`
 }
 
+// clock_timestamp(), not now(): the transaction may have waited for the lock.
 func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error) {
 	row := q.db.QueryRow(ctx, insertMessage, arg.ThreadID, arg.SenderIsCoach, arg.Text)
 	var i Message
@@ -155,6 +172,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.SenderIsCoach,
 		&i.Text,
 		&i.SentAt,
+		&i.Seq,
 	)
 	return i, err
 }
@@ -178,8 +196,44 @@ func (q *Queries) InsertThreadIfNotExists(ctx context.Context, arg InsertThreadI
 	return id, err
 }
 
+const listMessagesAfter = `-- name: ListMessagesAfter :many
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
+`
+
+type ListMessagesAfterParams struct {
+	ThreadID uuid.UUID `json:"thread_id"`
+	Seq      int64     `json:"seq"`
+}
+
+func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]Message, error) {
+	rows, err := q.db.Query(ctx, listMessagesAfter, arg.ThreadID, arg.Seq)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []Message
+	for rows.Next() {
+		var i Message
+		if err := rows.Scan(
+			&i.ID,
+			&i.ThreadID,
+			&i.SenderIsCoach,
+			&i.Text,
+			&i.SentAt,
+			&i.Seq,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listMessagesByThread = `-- name: ListMessagesByThread :many
-SELECT id, thread_id, sender_is_coach, text, sent_at FROM messages WHERE thread_id = $1 ORDER BY sent_at ASC
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq FROM messages WHERE thread_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error) {
@@ -197,6 +251,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 			&i.SenderIsCoach,
 			&i.Text,
 			&i.SentAt,
+			&i.Seq,
 		); err != nil {
 			return nil, err
 		}
@@ -217,7 +272,7 @@ FROM threads t
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coach_user_id = $1
-ORDER BY t.last_message_at DESC
+ORDER BY t.last_message_at DESC, t.id
 LIMIT $2 OFFSET $3
 `
 
@@ -280,7 +335,7 @@ FROM threads t
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coachee_user_id = $1
-ORDER BY t.last_message_at DESC
+ORDER BY t.last_message_at DESC, t.id
 LIMIT $2 OFFSET $3
 `
 
@@ -334,67 +389,47 @@ func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoa
 	return items, nil
 }
 
-const markThreadReadByCoach = `-- name: MarkThreadReadByCoach :exec
-UPDATE threads SET unread_by_coach = false WHERE id = $1
+const markThreadMessaged = `-- name: MarkThreadMessaged :exec
+UPDATE threads
+SET last_message_preview = $1,
+    last_message_at = now(),
+    unread_by_coach = unread_by_coach OR NOT $2::boolean,
+    unread_by_coachee = unread_by_coachee OR $2::boolean
+WHERE id = $3
 `
 
+type MarkThreadMessagedParams struct {
+	Preview       string    `json:"preview"`
+	SenderIsCoach bool      `json:"sender_is_coach"`
+	ID            uuid.UUID `json:"id"`
+}
+
+// Run this before InsertMessage in the same transaction. It locks the thread
+// row, so messages in one thread commit in seq order. Without that, a reader
+// could see seq 5, move its cursor past it, and never be given a late seq 4.
+//
+// Only the other side becomes unread. The sender's own flag stays as it was:
+// a message may have arrived that they haven't been shown yet.
+func (q *Queries) MarkThreadMessaged(ctx context.Context, arg MarkThreadMessagedParams) error {
+	_, err := q.db.Exec(ctx, markThreadMessaged, arg.Preview, arg.SenderIsCoach, arg.ID)
+	return err
+}
+
+const markThreadReadByCoach = `-- name: MarkThreadReadByCoach :exec
+UPDATE threads SET unread_by_coach = false WHERE id = $1 AND unread_by_coach
+`
+
+// Open chats call this every few seconds, so it writes only on a change.
 func (q *Queries) MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markThreadReadByCoach, id)
 	return err
 }
 
 const markThreadReadByCoachee = `-- name: MarkThreadReadByCoachee :exec
-UPDATE threads SET unread_by_coachee = false WHERE id = $1
+UPDATE threads SET unread_by_coachee = false WHERE id = $1 AND unread_by_coachee
 `
 
 func (q *Queries) MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markThreadReadByCoachee, id)
-	return err
-}
-
-const updateThreadAfterMessage = `-- name: UpdateThreadAfterMessage :exec
-UPDATE threads
-SET last_message_preview = $2,
-    last_message_at = now(),
-    unread_by_coach = $3,
-    unread_by_coachee = $4
-WHERE id = $1
-`
-
-type UpdateThreadAfterMessageParams struct {
-	ID                 uuid.UUID `json:"id"`
-	LastMessagePreview string    `json:"last_message_preview"`
-	UnreadByCoach      bool      `json:"unread_by_coach"`
-	UnreadByCoachee    bool      `json:"unread_by_coachee"`
-}
-
-func (q *Queries) UpdateThreadAfterMessage(ctx context.Context, arg UpdateThreadAfterMessageParams) error {
-	_, err := q.db.Exec(ctx, updateThreadAfterMessage,
-		arg.ID,
-		arg.LastMessagePreview,
-		arg.UnreadByCoach,
-		arg.UnreadByCoachee,
-	)
-	return err
-}
-
-const updateThreadAfterOutreach = `-- name: UpdateThreadAfterOutreach :exec
-UPDATE threads
-SET last_message_preview = $2,
-    last_message_at = now(),
-    unread_by_coach = true
-WHERE id = $1
-`
-
-type UpdateThreadAfterOutreachParams struct {
-	ID                 uuid.UUID `json:"id"`
-	LastMessagePreview string    `json:"last_message_preview"`
-}
-
-// For a coachee message sent from outside the open conversation (send
-// interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
-// unread_by_coachee alone: they may still have a coach reply they haven't seen.
-func (q *Queries) UpdateThreadAfterOutreach(ctx context.Context, arg UpdateThreadAfterOutreachParams) error {
-	_, err := q.db.Exec(ctx, updateThreadAfterOutreach, arg.ID, arg.LastMessagePreview)
 	return err
 }

@@ -17,7 +17,7 @@ import (
 // Repository owns the threads/messages tables (CLAUDE.md's ownership-boundary
 // convention: internal/messaging is the only package that writes to them).
 // It holds the pool directly, not just a *sqlcgen.Queries, because several
-// flows here (mark-read-on-fetch, create-or-append) must run more
+// flows here (send, create-or-append) must run more
 // than one statement atomically — see the pool.Begin usages below.
 type Repository struct {
 	pool *pgxpool.Pool
@@ -143,48 +143,44 @@ func (r *Repository) GetThreadByID(ctx context.Context, id uuid.UUID) (sqlcgen.T
 	return t, nil
 }
 
-// ListMessages returns the full message history for a thread, oldest first.
-// No pagination — per the guide §5.7, full thread history is fine at this
-// scale.
-func (r *Repository) ListMessages(ctx context.Context, threadID uuid.UUID) ([]sqlcgen.Message, error) {
-	msgs, err := r.q.ListMessagesByThread(ctx, threadID)
-	if err != nil {
-		return nil, fmt.Errorf("list messages: %w", err)
+// MarkReadAndListMessages marks the thread read for the given side and returns
+// its messages, oldest first: all of them, or with after set only those that
+// follow that message, which is what an open chat polls for.
+// callerIsCoach must already have been derived via participantRole.
+//
+// The order matters. A message that arrives between the two statements is
+// returned but stays flagged until the next read. The other way round it would
+// be marked as read without anyone having been given it.
+func (r *Repository) MarkReadAndListMessages(ctx context.Context, threadID uuid.UUID, callerIsCoach bool, after *uuid.UUID) ([]sqlcgen.Message, error) {
+	var afterSeq int64
+	if after != nil {
+		var err error
+		afterSeq, err = r.q.GetMessageSeq(ctx, sqlcgen.GetMessageSeqParams{ThreadID: threadID, ID: *after})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return nil, apierror.Validation("after must be the id of a message in this thread")
+		}
+		if err != nil {
+			return nil, fmt.Errorf("get message seq: %w", err)
+		}
 	}
-	return msgs, nil
-}
 
-// MarkReadAndListMessages marks the thread read for the given side and
-// returns its full message history, atomically (one transaction) so the
-// "mark read" write and the "here's what you read" response never diverge.
-// callerIsCoach must already have been derived via participantRole — this
-// method trusts the flag it's given rather than re-deriving it.
-func (r *Repository) MarkReadAndListMessages(ctx context.Context, threadID uuid.UUID, callerIsCoach bool) ([]sqlcgen.Message, error) {
-	tx, err := r.pool.Begin(ctx)
-	if err != nil {
-		return nil, fmt.Errorf("begin tx: %w", err)
-	}
-	defer tx.Rollback(ctx) // no-op once Commit succeeds
-
-	qtx := r.q.WithTx(tx)
-
+	markRead := r.q.MarkThreadReadByCoachee
 	if callerIsCoach {
-		if err := qtx.MarkThreadReadByCoach(ctx, threadID); err != nil {
-			return nil, fmt.Errorf("mark thread read by coach: %w", err)
-		}
-	} else {
-		if err := qtx.MarkThreadReadByCoachee(ctx, threadID); err != nil {
-			return nil, fmt.Errorf("mark thread read by coachee: %w", err)
-		}
+		markRead = r.q.MarkThreadReadByCoach
+	}
+	if err := markRead(ctx, threadID); err != nil {
+		return nil, fmt.Errorf("mark thread read: %w", err)
 	}
 
-	msgs, err := qtx.ListMessagesByThread(ctx, threadID)
+	var msgs []sqlcgen.Message
+	var err error
+	if after == nil {
+		msgs, err = r.q.ListMessagesByThread(ctx, threadID)
+	} else {
+		msgs, err = r.q.ListMessagesAfter(ctx, sqlcgen.ListMessagesAfterParams{ThreadID: threadID, Seq: afterSeq})
+	}
 	if err != nil {
 		return nil, fmt.Errorf("list messages: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return nil, fmt.Errorf("commit tx: %w", err)
 	}
 	return msgs, nil
 }
@@ -201,10 +197,9 @@ func (r *Repository) HasCoachReply(ctx context.Context, threadID uuid.UUID) (boo
 	return has, nil
 }
 
-// SendMessage inserts a message and updates the thread's preview/timestamp/
-// unread flags atomically. senderIsCoach must already have been derived via
-// participantRole from the caller's session, never taken from the request
-// body.
+// SendMessage adds a message to an existing thread. senderIsCoach must already
+// have been derived via participantRole from the caller's session, never taken
+// from the request body.
 func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, text string) (sqlcgen.Message, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
@@ -212,8 +207,27 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 	}
 	defer tx.Rollback(ctx)
 
-	qtx := r.q.WithTx(tx)
+	msg, err := appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text)
+	if err != nil {
+		return sqlcgen.Message{}, err
+	}
+	if err := tx.Commit(ctx); err != nil {
+		return sqlcgen.Message{}, fmt.Errorf("commit tx: %w", err)
+	}
+	return msg, nil
+}
 
+// appendMessage is the only way a message gets into a thread. qtx must be in a
+// transaction: updating the thread first is what keeps messages in order, see
+// MarkThreadMessaged in the queries.
+func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string) (sqlcgen.Message, error) {
+	if err := qtx.MarkThreadMessaged(ctx, sqlcgen.MarkThreadMessagedParams{
+		ID:            threadID,
+		Preview:       truncatePreview(text),
+		SenderIsCoach: senderIsCoach,
+	}); err != nil {
+		return sqlcgen.Message{}, fmt.Errorf("update thread: %w", err)
+	}
 	msg, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
 		ThreadID:      threadID,
 		SenderIsCoach: senderIsCoach,
@@ -221,20 +235,6 @@ func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, sender
 	})
 	if err != nil {
 		return sqlcgen.Message{}, fmt.Errorf("insert message: %w", err)
-	}
-
-	unreadByCoach, unreadByCoachee := unreadFlagsAfterMessage(senderIsCoach)
-	if err := qtx.UpdateThreadAfterMessage(ctx, sqlcgen.UpdateThreadAfterMessageParams{
-		ID:                 threadID,
-		LastMessagePreview: truncatePreview(text),
-		UnreadByCoach:      unreadByCoach,
-		UnreadByCoachee:    unreadByCoachee,
-	}); err != nil {
-		return sqlcgen.Message{}, fmt.Errorf("update thread after message: %w", err)
-	}
-
-	if err := tx.Commit(ctx); err != nil {
-		return sqlcgen.Message{}, fmt.Errorf("commit tx: %w", err)
 	}
 	return msg, nil
 }
@@ -316,18 +316,8 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 		return uuid.UUID{}, false, fmt.Errorf("find or create thread: %w", err)
 	}
 
-	if _, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
-		ThreadID:      threadID,
-		SenderIsCoach: false,
-		Text:          text,
-	}); err != nil {
-		return uuid.UUID{}, false, fmt.Errorf("insert message: %w", err)
-	}
-	if err := qtx.UpdateThreadAfterOutreach(ctx, sqlcgen.UpdateThreadAfterOutreachParams{
-		ID:                 threadID,
-		LastMessagePreview: truncatePreview(text),
-	}); err != nil {
-		return uuid.UUID{}, false, fmt.Errorf("update thread: %w", err)
+	if _, err := appendMessage(ctx, qtx, threadID, false, text); err != nil {
+		return uuid.UUID{}, false, err
 	}
 	return threadID, created, nil
 }
