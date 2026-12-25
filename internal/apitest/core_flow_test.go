@@ -46,6 +46,21 @@ func TestCoachProfileOptionalFields(t *testing.T) {
 	bad["deliveryMode"] = "TELEPATHY"
 	a.do(c, "PUT", "/me/coach-profile", bad, http.StatusUnprocessableEntity, nil)
 
+	// A client that doesn't know these fields leaves them out. That must not
+	// clear them, or an unrelated edit would unlist the coach.
+	partial := profileBody()
+	partial["bio"] = "New bio"
+	delete(partial, "deliveryMode")
+	delete(partial, "subcategory")
+	delete(partial, "location")
+	var kept coach.Coach
+	a.do(c, "PUT", "/me/coach-profile", partial, http.StatusOK, nil)
+	a.do(nil, "GET", "/coaches/"+c.id.String(), nil, http.StatusOK, &kept)
+	if kept.Bio != "New bio" || kept.DeliveryMode != "BOTH" || kept.Location != "Sector 57, Gurugram" ||
+		kept.Subcategory == nil || *kept.Subcategory != "Guitar" {
+		t.Errorf("after a save without the fields: %+v", kept)
+	}
+
 	// Clearing the fields unlists the coach. location must come back as "",
 	// since null fails to decode in the app.
 	cleared := profileBody()

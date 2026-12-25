@@ -120,7 +120,10 @@ type Querier interface {
 	// interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
 	// unread_by_coachee alone: they may still have a coach reply they haven't seen.
 	UpdateThreadAfterOutreach(ctx context.Context, arg UpdateThreadAfterOutreachParams) error
-	// Full replace of every client-editable column (PUT semantics).
+	// Full replace of every client-editable column (PUT semantics), except that
+	// subcategory, delivery_mode and location keep their stored value unless the
+	// matching set_* flag says the client sent the field. Losing delivery_mode
+	// unlists the coach, so a client that doesn't know the field must not clear it.
 	// verification_status and is_featured are absent on purpose: they're admin-set.
 	UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error)
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)

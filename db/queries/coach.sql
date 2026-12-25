@@ -207,21 +207,27 @@ SELECT user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_sess
 FROM coach_profiles WHERE user_id = $1;
 
 -- name: UpsertCoachProfile :one
--- Full replace of every client-editable column (PUT semantics).
+-- Full replace of every client-editable column (PUT semantics), except that
+-- subcategory, delivery_mode and location keep their stored value unless the
+-- matching set_* flag says the client sent the field. Losing delivery_mode
+-- unlists the coach, so a client that doesn't know the field must not clear it.
 -- verification_status and is_featured are absent on purpose: they're admin-set.
 INSERT INTO coach_profiles (
     user_id, name, photo_ref, bio, subcategory, delivery_mode, location,
     price_per_session, experience_years, availability_set, audience_types, batch_types
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
+    sqlc.arg('user_id'), sqlc.arg('name'), sqlc.narg('photo_ref'), sqlc.arg('bio'),
+    sqlc.narg('subcategory'), sqlc.narg('delivery_mode'), sqlc.narg('location'),
+    sqlc.narg('price_per_session'), sqlc.narg('experience_years'), sqlc.arg('availability_set'),
+    sqlc.arg('audience_types'), sqlc.arg('batch_types')
 )
 ON CONFLICT (user_id) DO UPDATE SET
     name              = EXCLUDED.name,
     photo_ref         = EXCLUDED.photo_ref,
     bio               = EXCLUDED.bio,
-    subcategory       = EXCLUDED.subcategory,
-    delivery_mode     = EXCLUDED.delivery_mode,
-    location          = EXCLUDED.location,
+    subcategory       = CASE WHEN sqlc.arg('set_subcategory')::boolean THEN EXCLUDED.subcategory ELSE coach_profiles.subcategory END,
+    delivery_mode     = CASE WHEN sqlc.arg('set_delivery_mode')::boolean THEN EXCLUDED.delivery_mode ELSE coach_profiles.delivery_mode END,
+    location          = CASE WHEN sqlc.arg('set_location')::boolean THEN EXCLUDED.location ELSE coach_profiles.location END,
     price_per_session = EXCLUDED.price_per_session,
     experience_years  = EXCLUDED.experience_years,
     availability_set  = EXCLUDED.availability_set,

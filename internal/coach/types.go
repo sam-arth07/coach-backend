@@ -6,6 +6,8 @@
 // responsiveness_stats, which belong to other domains.
 package coach
 
+import "encoding/json"
+
 // Category is a static-ish lookup value coaches attach to their profile.
 type Category struct {
 	ID   string `json:"id"`
@@ -79,6 +81,29 @@ type CoachProfile struct {
 	BatchTypes         []string         `json:"batchTypes"`
 	Certifications     []Certification  `json:"certifications"`
 	VerificationStatus string           `json:"verificationStatus"`
+}
+
+// coachProfileUpdate is the PUT /me/coach-profile body. For the fields it
+// redeclares, "left out" and "sent empty" differ: left out keeps the stored
+// value, empty (null or "") clears it. See UpsertCoachProfile in
+// db/queries/coach.sql.
+type coachProfileUpdate struct {
+	CoachProfile
+	Subcategory  optionalString `json:"subcategory"`
+	DeliveryMode optionalString `json:"deliveryMode"`
+	Location     optionalString `json:"location"`
+}
+
+// optionalString records whether a JSON key was present at all.
+// encoding/json calls UnmarshalJSON only for present keys, null included.
+type optionalString struct {
+	Sent  bool
+	Value *string
+}
+
+func (o *optionalString) UnmarshalJSON(data []byte) error {
+	o.Sent = true
+	return json.Unmarshal(data, &o.Value)
 }
 
 // Enum value sets, per guide §3. Validated on write (PUT /me/coach-profile);

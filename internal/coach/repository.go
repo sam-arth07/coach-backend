@@ -388,7 +388,7 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 // UpsertCoachProfile writes coach_profiles plus every child table in one
 // transaction: replace-all-on-update (delete then reinsert) rather than
 // diffing, per CLAUDE.md's stated convention at this scale.
-func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, profile CoachProfile) error {
+func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, profile coachProfileUpdate) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -405,9 +405,12 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		Name:            profile.Name,
 		PhotoRef:        profile.PhotoRef,
 		Bio:             profile.Bio,
-		Subcategory:     trimToNil(derefString(profile.Subcategory)),
-		DeliveryMode:    profile.DeliveryMode,
-		Location:        trimToNil(profile.Location),
+		Subcategory:     trimToNil(derefString(profile.Subcategory.Value)),
+		DeliveryMode:    profile.DeliveryMode.Value,
+		Location:        trimToNil(derefString(profile.Location.Value)),
+		SetSubcategory:  profile.Subcategory.Sent,
+		SetDeliveryMode: profile.DeliveryMode.Sent,
+		SetLocation:     profile.Location.Sent,
 		PricePerSession: priceParam,
 		ExperienceYears: expParam,
 		AvailabilitySet: profile.AvailabilitySet,

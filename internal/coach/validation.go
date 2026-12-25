@@ -15,16 +15,16 @@ func validationErrorf(format string, args ...any) error {
 // enum-backed values (deliveryMode, audienceTypes, batchTypes, sessionDays) are checked
 // against the guide §3 value sets rather than stored as-is. It deliberately
 // does not touch verificationStatus (guide §9: no self-serve verify).
-func validateProfileWrite(p CoachProfile) error {
+func validateProfileWrite(p coachProfileUpdate) error {
 	if p.PricePerSession != nil && *p.PricePerSession < 0 {
 		return validationErrorf("pricePerSession must not be negative")
 	}
 	if p.ExperienceYears != nil && *p.ExperienceYears < 0 {
 		return validationErrorf("experienceYears must not be negative")
 	}
-	if p.DeliveryMode != nil {
-		if _, ok := validDeliveryModes[*p.DeliveryMode]; !ok {
-			return validationErrorf("deliveryMode has invalid value %q", *p.DeliveryMode)
+	if mode := p.DeliveryMode.Value; mode != nil {
+		if _, ok := validDeliveryModes[*mode]; !ok {
+			return validationErrorf("deliveryMode has invalid value %q", *mode)
 		}
 	}
 	if err := validateEnumSlice(p.AudienceTypes, validAudienceTypes, "audienceTypes"); err != nil {

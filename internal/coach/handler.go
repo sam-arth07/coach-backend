@@ -208,7 +208,7 @@ func (h *Handler) updateMyCoachProfile(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	var profile CoachProfile
+	var profile coachProfileUpdate
 	if err := json.NewDecoder(r.Body).Decode(&profile); err != nil {
 		apierror.Write(w, r, apierror.Validation("invalid request body"))
 		return
