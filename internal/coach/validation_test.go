@@ -23,7 +23,7 @@ func TestValidateProfileWriteRejectsNumbersTooLargeForTheDatabase(t *testing.T) 
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			if err := validateProfileWrite(tt.profile); (err != nil) != tt.wantErr {
+			if err := validateProfileWrite(coachProfileUpdate{CoachProfile: tt.profile}); (err != nil) != tt.wantErr {
 				t.Errorf("validateProfileWrite() error = %v, wantErr %v", err, tt.wantErr)
 			}
 		})

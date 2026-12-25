@@ -13,17 +13,20 @@ func validationErrorf(format string, args ...any) error {
 
 // validateProfileWrite checks the fields a coach can set through
 // PUT /me/coach-profile: negative price/experience are rejected, and the
-// enum-backed slices (audienceTypes, batchTypes, sessionDays) are checked
+// enum-backed values (deliveryMode, audienceTypes, batchTypes, sessionDays) are checked
 // against the guide §3 value sets rather than stored as-is. It deliberately
-// does not touch verificationStatus (guide §9: no self-serve verify) or
-// subcategory/deliveryMode/location (not part of this DTO — see the
-// package doc comment in types.go).
-func validateProfileWrite(p CoachProfile) error {
+// does not touch verificationStatus (guide §9: no self-serve verify).
+func validateProfileWrite(p coachProfileUpdate) error {
 	if p.PricePerSession != nil && *p.PricePerSession < 0 {
 		return validationErrorf("pricePerSession must not be negative")
 	}
 	if p.ExperienceYears != nil && *p.ExperienceYears < 0 {
 		return validationErrorf("experienceYears must not be negative")
+	}
+	if mode := trimToNil(derefString(p.DeliveryMode.Value)); mode != nil {
+		if _, ok := validDeliveryModes[*mode]; !ok {
+			return validationErrorf("deliveryMode has invalid value %q", *mode)
+		}
 	}
 	if err := validateEnumSlice(p.AudienceTypes, validAudienceTypes, "audienceTypes"); err != nil {
 		return err

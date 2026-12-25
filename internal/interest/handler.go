@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"net/http"
+	"strings"
 
 	"github.com/google/uuid"
 
@@ -54,6 +55,13 @@ func (h *Handler) createInterest(w http.ResponseWriter, r *http.Request) {
 // out from createInterest so tests can exercise it without needing to fake
 // auth's unexported request-context key.
 func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request, caller auth.User) {
+	// Same gate as POST /threads: an interest opens a conversation, and only
+	// COACHEE holders can read that side of the inbox.
+	if !auth.HasRole(caller, "COACHEE") {
+		apierror.Write(w, r, apierror.Forbidden("you must hold the COACHEE role to send an interest"))
+		return
+	}
+
 	var req createInterestRequest
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		apierror.Write(w, r, apierror.Validation("invalid request body"))
@@ -62,6 +70,12 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request, caller au
 
 	if req.ServiceName == "" {
 		apierror.Write(w, r, apierror.Validation("serviceName is required"))
+		return
+	}
+
+	message := strings.TrimSpace(req.Message)
+	if message == "" {
+		apierror.Write(w, r, apierror.Validation("message is required"))
 		return
 	}
 
@@ -83,8 +97,10 @@ func (h *Handler) handleCreate(w http.ResponseWriter, r *http.Request, caller au
 
 	// consentGiven is never defaulted or coerced — stored exactly as the
 	// caller sent it, including false (guide §9: a non-consented interest
-	// is still a valid row, just flagged, not a validation error).
-	row, err := h.repo.CreateInterest(r.Context(), coachID, caller.ID, req.ServiceName, req.Message, req.ConsentGiven)
+	// is still a valid row, just flagged, not a validation error). Consent
+	// covers sharing contact details; the conversation exposes only a name,
+	// so it opens either way.
+	row, err := h.repo.CreateInterest(r.Context(), coachID, caller.ID, req.ServiceName, message, req.ConsentGiven)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

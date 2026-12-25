@@ -25,7 +25,6 @@ type Querier interface {
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
-	CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error)
 	DeleteCertifications(ctx context.Context, coachUserID uuid.UUID) error
 	// Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
 	// conventions) — delete then reinsert inside one transaction rather than
@@ -71,11 +70,14 @@ type Querier interface {
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
-	GetThreadWithNamesByCoachAndCoachee(ctx context.Context, arg GetThreadWithNamesByCoachAndCoacheeParams) (GetThreadWithNamesByCoachAndCoacheeRow, error)
+	GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThreadIDByCoachAndCoacheeParams) (uuid.UUID, error)
 	GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error)
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, error)
+	// Read-only look at internal/messaging's table: a conversation is what makes
+	// a coachee eligible to review a coach.
+	HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoachParams) (bool, error)
 	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
 	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
 	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
@@ -104,7 +106,7 @@ type Querier interface {
 	// when a coach has zero rows. See the file-level comment for why this isn't
 	// an AVG() query.
 	ListReviewRatingsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListReviewRatingsByCoachIDsRow, error)
-	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error)
+	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]ListReviewsByCoachRow, error)
 	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
@@ -114,14 +116,24 @@ type Querier interface {
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	UpdateThreadAfterMessage(ctx context.Context, arg UpdateThreadAfterMessageParams) error
-	// Deliberately does NOT touch subcategory/delivery_mode/location: the
-	// CoachProfile client DTO (guide §3) has no fields for them, so this upsert
-	// neither sets them on insert (they stay NULL/default) nor clobbers them on
-	// update (they're simply absent from the SET list). See internal/coach
-	// package doc comment for the full explanation of this gap.
+	// For a coachee message sent from outside the open conversation (send
+	// interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
+	// unread_by_coachee alone: they may still have a coach reply they haven't seen.
+	UpdateThreadAfterOutreach(ctx context.Context, arg UpdateThreadAfterOutreachParams) error
+	// Full replace of every client-editable column (PUT semantics), except that
+	// subcategory, delivery_mode and location keep their stored value unless the
+	// matching set_* flag says the client sent the field. Losing delivery_mode
+	// unlists the coach, so a client that doesn't know the field must not clear it.
+	// verification_status and is_featured are absent on purpose: they're admin-set.
 	UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error)
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)
 	UpsertResponsivenessStat(ctx context.Context, arg UpsertResponsivenessStatParams) error
+	// One review per coachee per coach: submitting again edits the existing one.
+	// coachee_name is a snapshot of the profile name, used only once the account
+	// behind the review is gone (reads prefer the live name, see below).
+	// "created" is true only when this call inserted the row (xmax is 0 on a
+	// freshly inserted tuple, non-zero on one rewritten by DO UPDATE).
+	UpsertReview(ctx context.Context, arg UpsertReviewParams) (UpsertReviewRow, error)
 	UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerkIDParams) (User, error)
 }
 

@@ -25,7 +25,7 @@ type Review struct {
 	CreatedAtEpochMs int64  `json:"createdAtEpochMs"`
 }
 
-func toDTO(row sqlcgen.Review) Review {
+func toDTO(row sqlcgen.ListReviewsByCoachRow) Review {
 	return Review{
 		ID:               row.ID.String(),
 		CoachID:          row.CoachUserID.String(),
@@ -43,8 +43,9 @@ func toDTO(row sqlcgen.Review) Review {
 // no extra decisions to make.
 type reviewStore interface {
 	CoachExists(ctx context.Context, coachUserID uuid.UUID) (bool, error)
-	CreateReview(ctx context.Context, arg sqlcgen.CreateReviewParams) (sqlcgen.Review, error)
-	ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.Review, error)
+	HasContacted(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (bool, error)
+	SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewParams) (sqlcgen.UpsertReviewRow, error)
+	ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error)
 	CountReviews(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 }
 
@@ -80,12 +81,15 @@ func parsePagination(r *http.Request) (limit, offset int32) {
 	return limit, offset
 }
 
+// createReviewRequest leaves out the coacheeName the client also sends: the
+// displayed name comes from the caller's own profile, not from the request.
 type createReviewRequest struct {
-	CoacheeName string `json:"coacheeName"`
-	Rating      int    `json:"rating"`
-	Comment     string `json:"comment"`
+	Rating  int    `json:"rating"`
+	Comment string `json:"comment"`
 }
 
+// createReview handles POST /coaches/{coachId}/reviews. A coachee has at most
+// one review per coach: 201 for a new one, 200 when this edits the old one.
 func (h *Handler) createReview(w http.ResponseWriter, r *http.Request) {
 	coachID, ok := parseCoachID(r)
 	if !ok {
@@ -124,10 +128,19 @@ func (h *Handler) createReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	row, err := h.repo.CreateReview(r.Context(), sqlcgen.CreateReviewParams{
+	contacted, err := h.repo.HasContacted(r.Context(), coachID, u.ID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	if !contacted {
+		apierror.Write(w, r, apierror.Forbidden("you can review a coach once you've contacted them"))
+		return
+	}
+
+	row, err := h.repo.SaveReview(r.Context(), sqlcgen.UpsertReviewParams{
 		CoachUserID:   coachID,
 		CoacheeUserID: pgtype.UUID{Bytes: u.ID, Valid: true},
-		CoacheeName:   req.CoacheeName,
 		Rating:        int32(req.Rating),
 		Comment:       req.Comment,
 	})
@@ -136,7 +149,14 @@ func (h *Handler) createReview(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	writeJSON(w, http.StatusCreated, toDTO(row))
+	status := http.StatusOK
+	if row.Created {
+		status = http.StatusCreated
+	}
+	writeJSON(w, status, toDTO(sqlcgen.ListReviewsByCoachRow{
+		ID: row.ID, CoachUserID: row.CoachUserID, CoacheeName: row.CoacheeName,
+		Rating: row.Rating, Comment: row.Comment, CreatedAt: row.CreatedAt,
+	}))
 }
 
 type listReviewsResponse struct {

@@ -4,23 +4,9 @@
 // session_packages, session_days) — see CLAUDE.md's ownership-boundary
 // section. It reads (never writes) reviews, interests, and
 // responsiveness_stats, which belong to other domains.
-//
-// # A note on CoachProfile and delivery_mode/subcategory/location
-//
-// coach_profiles has subcategory, delivery_mode, and location columns (from
-// PR1's schema, and required by the Coach marketplace read model + the
-// "minimally complete profile" gate below), but the CoachProfile edit DTO
-// specified by guide §3 — and the actual client Kotlin model,
-// core/model/CoachProfile.kt — has no fields for any of the three. That
-// means PUT /me/coach-profile, as specified, can never set delivery_mode,
-// so a coach can never satisfy ListCoaches' completeness gate purely by
-// calling this PR's API. This is flagged rather than silently patched by
-// inventing extra JSON fields the client doesn't send (guide's own
-// instruction: deviations get flagged, not silently absorbed). See the PR
-// description for the full note; a follow-up either needs to add these
-// fields to the client+guide's CoachProfile, or set them through some other
-// channel (seed data, admin, onboarding-specific endpoint).
 package coach
+
+import "encoding/json"
 
 // Category is a static-ish lookup value coaches attach to their profile.
 type Category struct {
@@ -83,6 +69,9 @@ type CoachProfile struct {
 	GalleryRefs        []string         `json:"galleryRefs"`
 	Bio                string           `json:"bio"`
 	CategoryIDs        []string         `json:"categoryIds"`
+	Subcategory        *string          `json:"subcategory"`
+	DeliveryMode       *string          `json:"deliveryMode"` // null until chosen; required (with pricePerSession) to be listed
+	Location           string           `json:"location"`     // "" when unset, never null: the client type is non-nullable
 	ExperienceYears    *int             `json:"experienceYears"`
 	PricePerSession    *int             `json:"pricePerSession"`
 	AvailabilitySet    bool             `json:"availabilitySet"`
@@ -94,9 +83,33 @@ type CoachProfile struct {
 	VerificationStatus string           `json:"verificationStatus"`
 }
 
+// coachProfileUpdate is the PUT /me/coach-profile body. For the fields it
+// redeclares, "left out" and "sent empty" differ: left out keeps the stored
+// value, empty (null or "") clears it. See UpsertCoachProfile in
+// db/queries/coach.sql.
+type coachProfileUpdate struct {
+	CoachProfile
+	Subcategory  optionalString `json:"subcategory"`
+	DeliveryMode optionalString `json:"deliveryMode"`
+	Location     optionalString `json:"location"`
+}
+
+// optionalString records whether a JSON key was present at all.
+// encoding/json calls UnmarshalJSON only for present keys, null included.
+type optionalString struct {
+	Sent  bool
+	Value *string
+}
+
+func (o *optionalString) UnmarshalJSON(data []byte) error {
+	o.Sent = true
+	return json.Unmarshal(data, &o.Value)
+}
+
 // Enum value sets, per guide §3. Validated on write (PUT /me/coach-profile);
 // never silently accept an unknown value into these array columns.
 var (
+	validDeliveryModes = set("REMOTE", "IN_PERSON", "BOTH")
 	validAudienceTypes = set("ADULTS", "KIDS")
 	validBatchTypes    = set("ONE_ON_ONE", "GROUP", "ONLINE")
 	validDaysOfWeek    = set("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")

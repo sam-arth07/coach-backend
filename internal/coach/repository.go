@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -369,6 +370,9 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 		GalleryRefs:        galleryRefs,
 		Bio:                row.Bio,
 		CategoryIDs:        categoryIDs,
+		Subcategory:        row.Subcategory,
+		DeliveryMode:       row.DeliveryMode,
+		Location:           derefString(row.Location),
 		ExperienceYears:    int32PtrToIntPtr(row.ExperienceYears),
 		PricePerSession:    int32PtrToIntPtr(row.PricePerSession),
 		AvailabilitySet:    row.AvailabilitySet,
@@ -384,7 +388,7 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 // UpsertCoachProfile writes coach_profiles plus every child table in one
 // transaction: replace-all-on-update (delete then reinsert) rather than
 // diffing, per CLAUDE.md's stated convention at this scale.
-func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, profile CoachProfile) error {
+func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, profile coachProfileUpdate) error {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return fmt.Errorf("begin tx: %w", err)
@@ -401,6 +405,12 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		Name:            profile.Name,
 		PhotoRef:        profile.PhotoRef,
 		Bio:             profile.Bio,
+		Subcategory:     trimToNil(derefString(profile.Subcategory.Value)),
+		DeliveryMode:    trimToNil(derefString(profile.DeliveryMode.Value)),
+		Location:        trimToNil(derefString(profile.Location.Value)),
+		SetSubcategory:  profile.Subcategory.Sent,
+		SetDeliveryMode: profile.DeliveryMode.Sent,
+		SetLocation:     profile.Location.Sent,
 		PricePerSession: priceParam,
 		ExperienceYears: expParam,
 		AvailabilitySet: profile.AvailabilitySet,
@@ -466,6 +476,16 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
+}
+
+// trimToNil stores blank optional text as NULL, so "not set" has exactly one
+// representation in the database.
+func trimToNil(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func derefString(p *string) string {

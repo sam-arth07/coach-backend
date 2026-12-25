@@ -31,12 +31,14 @@ hand-editing generated code) plus one real issue: two domains independently name
 `CoachProfileExistsForThread`. `go build ./... && go vet ./... && go test ./...` all green on
 `master` as of the last commit in this file's history.
 
-**Known open item, flagged by the PR3 agent, not resolved**: `CoachProfile` (the client's edit
-DTO) has no `deliveryMode`/`subcategory`/`location` fields, but `GET /coaches` gates
-marketplace visibility on `coach_profiles.delivery_mode`/`price_per_session` being set. A coach
-who only ever calls `PUT /me/coach-profile` today can never satisfy that filter — this needs a
-product/client-side decision (either the client DTO grows those fields, or the visibility rule
-changes), not a backend-only fix.
+**Core flow (after PR10)**: `PUT /me/coach-profile` stores `deliveryMode`/`subcategory`/`location`,
+which is what makes a coach listable. Rules that aren't obvious from a single package:
+- `POST /interests` also writes the message to the coach's inbox, in the same transaction.
+  `internal/interest` declares an `Inbox` interface that `internal/messaging` implements; that
+  (interface plus the caller's `pgx.Tx`) is the pattern for any write spanning two domains.
+- `POST /threads` on an existing pair **appends** the message (200). It used to drop it.
+- One review per coachee per coach, only once they share a thread. Posting again edits it (200).
+  The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 
 **Live-DB verification ran and found one real bug, now fixed.** Docker Desktop was too
 unstable under memory pressure on the dev machine (competing with Android Studio + an
@@ -142,6 +144,13 @@ go run ./cmd/api
 Toolchain on this machine was installed by hand (not via winget — that hung on a UAC prompt
 it couldn't show headlessly) into `%USERPROFILE%\sdk\go` and `%USERPROFILE%\go\bin`, added to
 the user PATH. `go`, `sqlc`, `migrate` all live there.
+
+## Tests
+
+Anything that depends on SQL, a constraint, a transaction or more than one domain gets a test in
+`internal/apitest`: real router, real Clerk JWT verification (local key), real Postgres via
+`internal/platform/db/dbtest`. Set `TEST_DATABASE_URL` or these are skipped (CI fails instead).
+Fakes are for handler validation only; they passed while the core flow was broken.
 
 ## Conventions for new domain PRs
 

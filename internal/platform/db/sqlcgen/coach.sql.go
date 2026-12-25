@@ -873,15 +873,21 @@ func (q *Queries) SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([
 
 const upsertCoachProfile = `-- name: UpsertCoachProfile :one
 INSERT INTO coach_profiles (
-    user_id, name, photo_ref, bio, price_per_session, experience_years,
-    availability_set, audience_types, batch_types
+    user_id, name, photo_ref, bio, subcategory, delivery_mode, location,
+    price_per_session, experience_years, availability_set, audience_types, batch_types
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4,
+    $5, $6, $7,
+    $8, $9, $10,
+    $11, $12
 )
 ON CONFLICT (user_id) DO UPDATE SET
     name              = EXCLUDED.name,
     photo_ref         = EXCLUDED.photo_ref,
     bio               = EXCLUDED.bio,
+    subcategory       = CASE WHEN $13::boolean THEN EXCLUDED.subcategory ELSE coach_profiles.subcategory END,
+    delivery_mode     = CASE WHEN $14::boolean THEN EXCLUDED.delivery_mode ELSE coach_profiles.delivery_mode END,
+    location          = CASE WHEN $15::boolean THEN EXCLUDED.location ELSE coach_profiles.location END,
     price_per_session = EXCLUDED.price_per_session,
     experience_years  = EXCLUDED.experience_years,
     availability_set  = EXCLUDED.availability_set,
@@ -898,11 +904,17 @@ type UpsertCoachProfileParams struct {
 	Name            string    `json:"name"`
 	PhotoRef        *string   `json:"photo_ref"`
 	Bio             string    `json:"bio"`
+	Subcategory     *string   `json:"subcategory"`
+	DeliveryMode    *string   `json:"delivery_mode"`
+	Location        *string   `json:"location"`
 	PricePerSession *int32    `json:"price_per_session"`
 	ExperienceYears *int32    `json:"experience_years"`
 	AvailabilitySet bool      `json:"availability_set"`
 	AudienceTypes   []string  `json:"audience_types"`
 	BatchTypes      []string  `json:"batch_types"`
+	SetSubcategory  bool      `json:"set_subcategory"`
+	SetDeliveryMode bool      `json:"set_delivery_mode"`
+	SetLocation     bool      `json:"set_location"`
 }
 
 type UpsertCoachProfileRow struct {
@@ -923,22 +935,28 @@ type UpsertCoachProfileRow struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
-// Deliberately does NOT touch subcategory/delivery_mode/location: the
-// CoachProfile client DTO (guide §3) has no fields for them, so this upsert
-// neither sets them on insert (they stay NULL/default) nor clobbers them on
-// update (they're simply absent from the SET list). See internal/coach
-// package doc comment for the full explanation of this gap.
+// Full replace of every client-editable column (PUT semantics), except that
+// subcategory, delivery_mode and location keep their stored value unless the
+// matching set_* flag says the client sent the field. Losing delivery_mode
+// unlists the coach, so a client that doesn't know the field must not clear it.
+// verification_status and is_featured are absent on purpose: they're admin-set.
 func (q *Queries) UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error) {
 	row := q.db.QueryRow(ctx, upsertCoachProfile,
 		arg.UserID,
 		arg.Name,
 		arg.PhotoRef,
 		arg.Bio,
+		arg.Subcategory,
+		arg.DeliveryMode,
+		arg.Location,
 		arg.PricePerSession,
 		arg.ExperienceYears,
 		arg.AvailabilitySet,
 		arg.AudienceTypes,
 		arg.BatchTypes,
+		arg.SetSubcategory,
+		arg.SetDeliveryMode,
+		arg.SetLocation,
 	)
 	var i UpsertCoachProfileRow
 	err := row.Scan(

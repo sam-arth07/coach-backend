@@ -1,8 +1,9 @@
 // Package review owns the reviews table: coachees leave a rating + comment
 // on a coach's profile. internal/coach reads this same table independently
 // (for the rating/ratingCount aggregate on the marketplace Coach DTO) — see
-// CLAUDE.md's ownership-boundary note. This package only ever writes rows
-// and reads coach_profiles to validate a coachId exists.
+// CLAUDE.md's ownership-boundary note. This package only ever writes reviews;
+// it reads coach_profiles (does the coach exist), threads (may this coachee
+// review them) and coachee_profiles (the name to show).
 package review
 
 import (
@@ -34,15 +35,29 @@ func (r *Repository) CoachExists(ctx context.Context, coachUserID uuid.UUID) (bo
 	return exists, nil
 }
 
-func (r *Repository) CreateReview(ctx context.Context, arg sqlcgen.CreateReviewParams) (sqlcgen.Review, error) {
-	row, err := r.q.CreateReview(ctx, arg)
+// HasContacted reports whether the coachee has a conversation with the coach.
+func (r *Repository) HasContacted(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (bool, error) {
+	has, err := r.q.HasThreadWithCoach(ctx, sqlcgen.HasThreadWithCoachParams{
+		CoachUserID:   coachUserID,
+		CoacheeUserID: coacheeUserID,
+	})
 	if err != nil {
-		return sqlcgen.Review{}, fmt.Errorf("create review: %w", err)
+		return false, fmt.Errorf("check contact with coach: %w", err)
+	}
+	return has, nil
+}
+
+// SaveReview creates the coachee's review of a coach, or edits it if they
+// already left one.
+func (r *Repository) SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewParams) (sqlcgen.UpsertReviewRow, error) {
+	row, err := r.q.UpsertReview(ctx, arg)
+	if err != nil {
+		return sqlcgen.UpsertReviewRow{}, fmt.Errorf("save review: %w", err)
 	}
 	return row, nil
 }
 
-func (r *Repository) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.Review, error) {
+func (r *Repository) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error) {
 	rows, err := r.q.ListReviewsByCoach(ctx, sqlcgen.ListReviewsByCoachParams{
 		CoachUserID: coachUserID,
 		Limit:       limit,

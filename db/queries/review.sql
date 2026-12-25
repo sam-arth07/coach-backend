@@ -1,15 +1,43 @@
 -- name: CoachProfileExists :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;
 
--- name: CreateReview :one
+-- name: HasThreadWithCoach :one
+-- Read-only look at internal/messaging's table: a conversation is what makes
+-- a coachee eligible to review a coach.
+SELECT EXISTS(
+    SELECT 1 FROM threads WHERE coach_user_id = $1 AND coachee_user_id = $2
+) AS has_thread;
+
+-- name: UpsertReview :one
+-- One review per coachee per coach: submitting again edits the existing one.
+-- coachee_name is a snapshot of the profile name, used only once the account
+-- behind the review is gone (reads prefer the live name, see below).
+-- "created" is true only when this call inserted the row (xmax is 0 on a
+-- freshly inserted tuple, non-zero on one rewritten by DO UPDATE).
 INSERT INTO reviews (coach_user_id, coachee_user_id, coachee_name, rating, comment)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING *;
+VALUES (
+    sqlc.arg('coach_user_id'),
+    sqlc.arg('coachee_user_id'),
+    COALESCE(
+        (SELECT NULLIF(btrim(cop.name), '') FROM coachee_profiles cop WHERE cop.user_id = sqlc.arg('coachee_user_id')),
+        'Learner'
+    ),
+    sqlc.arg('rating'),
+    sqlc.arg('comment')
+)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE
+SET coachee_name = EXCLUDED.coachee_name,
+    rating = EXCLUDED.rating,
+    comment = EXCLUDED.comment
+RETURNING id, coach_user_id, coachee_name, rating, comment, created_at, (xmax = 0)::boolean AS created;
 
 -- name: ListReviewsByCoach :many
-SELECT * FROM reviews
-WHERE coach_user_id = $1
-ORDER BY created_at DESC
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+       COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
+FROM reviews r
+LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
+WHERE r.coach_user_id = $1
+ORDER BY r.created_at DESC
 LIMIT $2 OFFSET $3;
 
 -- name: CountReviewsByCoach :one

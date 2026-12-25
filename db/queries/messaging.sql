@@ -41,15 +41,8 @@ JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.id = $1;
 
--- name: GetThreadWithNamesByCoachAndCoachee :one
-SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
-       t.unread_by_coach, t.unread_by_coachee, t.created_at,
-       COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
-FROM threads t
-JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
-LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
-WHERE t.coach_user_id = $1 AND t.coachee_user_id = $2;
+-- name: GetThreadIDByCoachAndCoachee :one
+SELECT id FROM threads WHERE coach_user_id = $1 AND coachee_user_id = $2;
 
 -- name: InsertThreadIfNotExists :one
 INSERT INTO threads (coach_user_id, coachee_user_id)
@@ -63,6 +56,16 @@ SET last_message_preview = $2,
     last_message_at = now(),
     unread_by_coach = $3,
     unread_by_coachee = $4
+WHERE id = $1;
+
+-- name: UpdateThreadAfterOutreach :exec
+-- For a coachee message sent from outside the open conversation (send
+-- interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
+-- unread_by_coachee alone: they may still have a coach reply they haven't seen.
+UPDATE threads
+SET last_message_preview = $2,
+    last_message_at = now(),
+    unread_by_coach = true
 WHERE id = $1;
 
 -- name: MarkThreadReadByCoach :exec
