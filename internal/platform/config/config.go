@@ -72,6 +72,9 @@ func Load() (Config, error) {
 	if cfg.AdminAPIKey == "" {
 		return cfg, fmt.Errorf("ADMIN_API_KEY is required")
 	}
+	if cfg.S3Bucket != "" && (cfg.S3AccessKeyID == "" || cfg.S3SecretAccessKey == "") {
+		return cfg, fmt.Errorf("S3_BUCKET is set, so S3_ACCESS_KEY_ID and S3_SECRET_ACCESS_KEY are required")
+	}
 	return cfg, nil
 }
 

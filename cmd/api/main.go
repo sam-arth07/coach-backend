@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"fmt"
+	"io/fs"
 	"log/slog"
 	"net/http"
 	"os"
@@ -12,6 +13,7 @@ import (
 
 	"github.com/clerk/clerk-sdk-go/v2"
 
+	schema "coach-backend/db"
 	"coach-backend/internal/admin"
 	"coach-backend/internal/auth"
 	"coach-backend/internal/coach"
@@ -50,6 +52,14 @@ func run() error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+
+	migrations, err := fs.Sub(schema.Migrations, "migrations")
+	if err != nil {
+		return err
+	}
+	if err := db.Migrate(cfg.DatabaseURL, migrations, log); err != nil {
+		return err
+	}
 
 	pool, err := db.NewPool(ctx, cfg.DatabaseURL)
 	if err != nil {

@@ -1,57 +1,18 @@
-# Render Blueprint — https://render.com/docs/blueprint-spec
+# Render Blueprint: https://render.com/docs/blueprint-spec
 #
-# Two free web services, one per environment, each tracking a different
-# branch. Neither has a `databases:` entry — DB is hosted on Neon (not
-# Render's paid-only Postgres), so DATABASE_URL is set by hand per service
-# below (sync: false = "set this in the Render dashboard, never in this
-# file"). Same for every other secret. See README.md "Hosted setup" for the
-# exact steps.
+# The hosted test environment, deployed from master. The database and
+# photos are both on Neon, so nothing here needs a payment card. Render asks for the `sync: false` values when
+# it first creates the service; they never belong in this file. See README.md,
+# "Hosted setup".
 
 services:
-  - type: web
-    name: coach-api-prod
-    runtime: docker
-    dockerfilePath: ./Dockerfile
-    branch: main
-    plan: free
-    healthCheckPath: /healthz
-    envVars:
-      - key: APP_ENV
-        value: prod
-      - key: PORT
-        value: 8080
-      - key: DATABASE_URL
-        sync: false
-      - key: CLERK_SECRET_KEY
-        sync: false
-      - key: S3_ENDPOINT
-        sync: false
-      - key: S3_REGION
-        sync: false
-      - key: S3_BUCKET
-        sync: false
-      - key: S3_ACCESS_KEY_ID
-        sync: false
-      - key: S3_SECRET_ACCESS_KEY
-        sync: false
-      - key: S3_FORCE_PATH_STYLE
-        value: "false"
-      - key: S3_PUBLIC_BASE_URL
-        sync: false
-      - key: SENTRY_DSN
-        sync: false
-      - key: CONFIGCAT_SDK_KEY
-        sync: false
-      - key: ADMIN_API_KEY
-        sync: false
-      - key: CORS_ALLOWED_ORIGINS
-        sync: false
-
   - type: web
     name: coach-api-preprod
     runtime: docker
     dockerfilePath: ./Dockerfile
-    branch: preprod
+    branch: master
+    autoDeployTrigger: checksPass
+    region: singapore # can't be changed later; the Neon project is there too
     plan: free
     healthCheckPath: /healthz
     envVars:
@@ -63,25 +24,19 @@ services:
         sync: false
       - key: CLERK_SECRET_KEY
         sync: false
-      - key: S3_ENDPOINT
-        sync: false
-      - key: S3_REGION
-        sync: false
+      - key: ADMIN_API_KEY
+        generateValue: true
       - key: S3_BUCKET
+        value: coach-photos-preprod
+      - key: S3_REGION
+        value: aws-ap-southeast-1
+      - key: S3_FORCE_PATH_STYLE
+        value: "true" # the only style Neon supports
+      - key: S3_ENDPOINT
         sync: false
       - key: S3_ACCESS_KEY_ID
         sync: false
       - key: S3_SECRET_ACCESS_KEY
         sync: false
-      - key: S3_FORCE_PATH_STYLE
-        value: "false"
-      - key: S3_PUBLIC_BASE_URL
-        sync: false
-      - key: SENTRY_DSN
-        sync: false
-      - key: CONFIGCAT_SDK_KEY
-        sync: false
-      - key: ADMIN_API_KEY
-        sync: false
-      - key: CORS_ALLOWED_ORIGINS
-        sync: false
+      # Optional, added in the dashboard when wanted: S3_PUBLIC_BASE_URL,
+      # SENTRY_DSN, CONFIGCAT_SDK_KEY, CORS_ALLOWED_ORIGINS (websites only).

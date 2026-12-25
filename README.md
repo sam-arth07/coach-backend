@@ -12,7 +12,7 @@ Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free
 - **Postgres** via [sqlc](https://sqlc.dev) (typed SQL) + `pgx/v5`, migrations via
   [golang-migrate](https://github.com/golang-migrate/migrate)
 - **Clerk** for auth (phone OTP, session JWTs) — this backend never touches SMS/OTP/JWT itself
-- **S3-compatible object storage** (Cloudflare R2, AWS S3, ...) for photos, via presigned
+- **S3-compatible object storage** (Neon, Cloudflare R2, ...) for photos, via presigned
   uploads; a local folder in development
 - **Sentry** (error tracking) and **ConfigCat** (feature flags) — both optional, no-op if
   unconfigured
@@ -46,8 +46,9 @@ Bring up Postgres and apply migrations:
 
 ```
 docker compose up -d postgres
-migrate -path db/migrations -database "$DATABASE_URL" up
 ```
+
+The API applies pending migrations itself when it starts.
 
 (`DATABASE_URL` in `.env` points at `localhost:5433` — deliberately not 5432, in case you have
 another local Postgres already using the default port.)
@@ -83,55 +84,56 @@ TEST_DATABASE_URL="postgres://coach:coach@localhost:5433/coach?sslmode=disable" 
 Database tests create a throwaway database per test on that server and drop it afterwards; your
 dev data isn't touched. Without `TEST_DATABASE_URL` they are skipped and only the unit tests run.
 
-## Hosted setup (preprod / prod)
+## Hosted setup
 
-Two environments, each with its own Neon DB branch and Render service, tracking different git
-branches. Nothing here costs money at this scale.
+One hosted environment for now, `coach-api-preprod`, deployed from `master` once its checks pass.
+Prod is the same setup again when there are real users: its own Neon project and Clerk
+production keys, and a second service in `render.yaml`. Nothing here costs money at this scale.
 
-### 1. Database — Neon
+### 1. Database (Neon)
 
-1. Create a free [Neon](https://neon.tech) project.
-2. Create two branches: `prod` (or use the default `main` branch) and `preprod` — Neon
-   branching gives each its own isolated Postgres for free.
-3. Grab each branch's connection string — that's your `DATABASE_URL` per environment.
-4. Apply migrations to each: `migrate -path db/migrations -database "<neon-connection-string>" up`
+Create a free [Neon](https://neon.com) project in Singapore, next to the API. Its connection string
+is `DATABASE_URL`.
 
-### 2. Object storage — Cloudflare R2 (or AWS S3)
+There is no migration step. The API applies pending migrations before it starts serving, so a
+deploy whose migration fails never goes live and Render keeps the previous version running.
+`schema_migrations` is then marked dirty: the previous version can still restart, but builds with that
+migration refuse to start until someone looks. Check what the migration left behind, then run `migrate ... force <last good version>` and deploy the fix.
+Rolling back to an older build is fine; it leaves a newer database alone. That only works if a
+migration keeps the previous version running, so drop or rename a column one deploy after the code
+stops using it.
 
-1. Create an R2 bucket (free tier: 10GB storage, no egress fee).
-2. Create an API token with R2 read/write access → gives you `S3_ACCESS_KEY_ID` /
-   `S3_SECRET_ACCESS_KEY`.
-3. `S3_ENDPOINT` is your R2 account's S3-compatible endpoint
-   (`https://<account-id>.r2.cloudflarestorage.com`), `S3_REGION=auto`,
-   `S3_FORCE_PATH_STYLE=false`.
-4. Give the bucket a public address (custom domain or CDN) and set `S3_PUBLIC_BASE_URL` to it, so
-   the app loads photos from there. Without it every photo goes through this API first. The
-   database stores only photo keys, so this can change at any time.
+### 2. Photos (Neon Object Storage)
 
-Until a bucket is set, the hosted API runs normally but answers photo uploads with
+Neon has S3-compatible storage in the same project, free up to 5 GB and without a payment card.
+
+1. Create a private bucket with the name in `render.yaml`, on the project's main branch.
+2. Create a credential with `storage:read` and `storage:write`. It gives you `S3_ENDPOINT`,
+   `S3_ACCESS_KEY_ID` and `S3_SECRET_ACCESS_KEY` (Neon shows them with an `AWS_` prefix).
+
+Photo downloads and database traffic share the free plan's 5 GB of transfer a month. Past it Neon
+suspends the project until the next month rather than charging. If that gets close, any other
+S3-compatible service works: change the `S3_*` values and copy the files over, since the database
+stores only photo keys. With a public address or CDN in front of the bucket, set
+`S3_PUBLIC_BASE_URL` so photos stop going through this API first.
+
+With `S3_BUCKET` blank, the hosted API runs normally but answers photo uploads with
 503 `PHOTO_STORAGE_UNAVAILABLE`, which also stops new users at the app's selfie step.
 
-### 3. Compute — Render
+### 3. API (Render)
 
-1. Push this repo to GitHub.
-2. In Render, "New +" → "Blueprint" → point at this repo. `render.yaml` at the repo root
-   defines two free web services: `coach-api-prod` (tracks `main`) and `coach-api-preprod`
-   (tracks a `preprod` branch you create off `main`).
-3. For **each** service, fill in the env vars marked `sync: false` in `render.yaml` via the
-   Render dashboard (never commit real secrets): `DATABASE_URL` (that environment's Neon
-   branch), `CLERK_SECRET_KEY`, the `S3_*` vars, `ADMIN_API_KEY` (any long random string — see
-   below), and optionally `SENTRY_DSN` / `CONFIGCAT_SDK_KEY`.
-4. Push to the tracked branch → Render builds the `Dockerfile` and deploys automatically.
+In Render, **New > Blueprint**, connect this repo and choose `master`. It reads `render.yaml` and
+asks for the secrets marked `sync: false`. It only asks when the service is first created; change
+them later under the service's **Environment**. Never commit them.
 
-Render's free tier spins down after 15 min idle (cold start ~30s on the next request) — fine
-for preprod/testing. When real traffic shows up, bump `coach-api-prod` to a paid instance in
-the Render dashboard; no code change needed.
+The free instance sleeps after 15 minutes idle, and the next request then takes about a minute.
+When real traffic shows up, pick a paid instance in `render.yaml`; no code change needed.
 
 ### Admin actions
 
 Coach verification (guide §9 — manual/admin-set, no self-serve flow) is gated by a shared
-secret, not a full admin-user system (deliberately minimal for v1). Set `ADMIN_API_KEY` to any
-long random value, then:
+secret, not a full admin-user system (deliberately minimal for v1). `ADMIN_API_KEY` is any long
+random value; Render generates one, shown under the service's **Environment**.
 
 ```
 curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
@@ -181,5 +183,5 @@ route in this backend traces back to a row in that document's tables.
 | Env | Branch | DB | Purpose |
 |---|---|---|---|
 | local | any | docker-compose Postgres | day-to-day dev, fully offline-capable |
-| preprod | `preprod` | Neon `preprod` branch | testing against a hosted, shareable instance |
-| prod | `main` | Neon `prod`/`main` branch | real users |
+| preprod | `master` | Neon | testing against a hosted, shareable instance |
+| prod | not set up yet | its own Neon project | real users |

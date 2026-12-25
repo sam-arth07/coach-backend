@@ -5,6 +5,7 @@ package dbtest
 
 import (
 	"context"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -81,6 +82,17 @@ func NewEmpty(t testing.TB) *pgxpool.Pool {
 	}
 	t.Cleanup(pool.Close)
 	return pool
+}
+
+// URL is the connection string of the database behind a pool from New or NewEmpty.
+func URL(t testing.TB, pool *pgxpool.Pool) string {
+	t.Helper()
+	u, err := url.Parse(os.Getenv(EnvVar))
+	if err != nil {
+		t.Fatalf("parse %s: %v", EnvVar, err)
+	}
+	u.Path = "/" + pool.Config().ConnConfig.Database
+	return u.String()
 }
 
 func migrationsDir() string {

@@ -125,7 +125,7 @@ All accounts are free-tier / GitHub Student Pack — **nothing paid for in this 
 | Clerk | Auth (phone OTP, session JWTs) | Yes — `internal/auth` |
 | Neon | Postgres (hosted preprod/prod) | Yes — just `DATABASE_URL` |
 | (none) | Photos in local dev | `storage.Disk`, a folder on disk, when `S3_BUCKET` is blank and `APP_ENV=local` |
-| Cloudflare R2 / AWS S3 | S3-compatible storage, hosted | Yes — same client, different `S3_ENDPOINT` |
+| Neon Object Storage | Photos, hosted (S3-compatible, no payment card) | Yes — any S3-compatible service works, only the `S3_*` values change |
 | Sentry | Error tracking | Yes — no-ops if `SENTRY_DSN` unset |
 | ConfigCat | Feature flags | Yes — `internal/platform/featureflag`, no-ops if `CONFIGCAT_SDK_KEY` unset |
 | MSG91 | Future non-auth SMS (e.g. lead notifications) | **No** — key is reserved/documented only, Clerk owns all OTP delivery in v1 |
@@ -141,8 +141,7 @@ platform's env var UI (Render dashboard). Never in this repo, never in a commit.
 ```
 cp .env.example .env      # fill in CLERK_SECRET_KEY at minimum
 docker compose up -d postgres
-migrate -path db/migrations -database "$DATABASE_URL" up
-go run ./cmd/api
+go run ./cmd/api          # applies pending migrations first
 ```
 
 Toolchain on this machine was installed by hand (not via winget — that hung on a UAC prompt
@@ -190,8 +189,9 @@ independently (cheap, no coupling) or it belongs in a shared platform package.
 
 **Migrations owned per-domain**: PR1 laid down the base schema. If a domain PR needs an
 additional column/table beyond that (e.g. a `coach_profiles.is_featured` flag), add a new
-sequential migration file — don't edit an already-applied migration. Run
-`migrate -path db/migrations -database "$DATABASE_URL" up` to apply, `sqlc generate` after
+sequential migration file — don't edit an already-applied migration. The API applies pending
+migrations when it starts, hosted ones included, while the previous version is still serving, so a
+migration must not break the code that is live. Run `sqlc generate` after
 any query/schema change, then `go build ./... && go vet ./...` before considering the PR done.
 
 **Auth in handlers**: never trust a client-supplied field for "who is the caller" (e.g. a
