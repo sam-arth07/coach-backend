@@ -281,3 +281,16 @@ func TestWithoutASenderNothingIsQueued(t *testing.T) {
 	f.wantRows("push_deliveries", 0)
 	off.Run(context.Background()) // returns at once
 }
+
+func TestForgettingAUserDropsTheirDevicesAndMessages(t *testing.T) {
+	f := setUp(t)
+	f.register("asha", "phone")
+	f.register("ravi", "other")
+	f.enqueue("asha", push.Message{Body: "hi"})
+	if err := f.Forget(context.Background(), f.pool, "asha"); err != nil {
+		t.Fatal(err)
+	}
+	f.runOnce()
+	f.wantSent()
+	f.wantRows("push_devices", 1)
+}

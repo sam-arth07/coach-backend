@@ -30,15 +30,24 @@ func TestFCMRequest(t *testing.T) {
 
 	message := got["message"].(map[string]any)
 	android := message["android"].(map[string]any)
-	apns := message["apns"].(map[string]any)["headers"].(map[string]any)
+	androidData := android["data"].(map[string]any)
+	apns := message["apns"].(map[string]any)
+	headers := apns["headers"].(map[string]any)
+	alert := apns["payload"].(map[string]any)["aps"].(map[string]any)["alert"].(map[string]any)
 	for name, pair := range map[string][2]any{
-		"fid":              {message["fid"], "device"},
-		"body":             {message["notification"].(map[string]any)["body"], "See you at 5"},
+		"fid": {message["fid"], "device"},
+		// With it, FCM would collapse the notifications of a phone that is offline.
+		"notification":     {message["notification"], nil},
 		"data":             {message["data"].(map[string]any)["threadId"], "1"},
+		"android data":     {androidData["threadId"], "1"},
+		"android title":    {androidData["push.title"], "Asha"},
+		"android body":     {androidData["push.body"], "See you at 5"},
+		"android tag":      {androidData["push.tag"], "chat-1"},
 		"android priority": {android["priority"], "HIGH"},
 		"android ttl":      {android["ttl"], "90s"},
-		"android tag":      {android["notification"].(map[string]any)["tag"], "chat-1"},
-		"apns collapse id": {apns["apns-collapse-id"], "chat-1"},
+		"ios title":        {alert["title"], "Asha"},
+		"ios body":         {alert["body"], "See you at 5"},
+		"ios collapse id":  {headers["apns-collapse-id"], "chat-1"},
 	} {
 		if pair[0] != pair[1] {
 			t.Errorf("%s = %v, want %v", name, pair[0], pair[1])

@@ -9,6 +9,7 @@ import (
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"coach-backend/internal/auth"
@@ -42,6 +43,11 @@ func (n *Notifier) MessageAdded(ctx context.Context, tx pgx.Tx, t messaging.Thre
 		CollapseKey: "thread-" + t.ID.String(),
 		Data:        map[string]string{"type": "message", "threadId": t.ID.String(), "role": role},
 	})
+}
+
+// EraseUser removes what is stored about a user, for account deletion.
+func (n *Notifier) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	return n.push.Forget(ctx, tx, userID.String())
 }
 
 type Handler struct {

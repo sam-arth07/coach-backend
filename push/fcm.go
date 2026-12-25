@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"strconv"
 	"strings"
@@ -64,34 +65,41 @@ func NewFCM(serviceAccountJSON []byte) (*FCM, error) {
 
 type object = map[string]any
 
+// fcmRequest doesn't say which platform the device is, because FCM picks the
+// "android" or the "apns" part itself.
+//
+// Android gets the text as data, which the app's push module turns into a
+// notification. If FCM built it, a phone that was offline would get only the
+// last few: FCM collapses such messages, whatever collapse key they have, and
+// keeps up to 100 of these.
 func fcmRequest(deviceID string, m Message, ttl time.Duration, now time.Time) object {
 	seconds := max(int64(ttl/time.Second), 0)
-	android := object{
-		"priority": "HIGH", // shown at once, also on a phone that is dozing
-		"ttl":      strconv.FormatInt(seconds, 10) + "s",
-	}
-	androidNotification := object{"default_sound": true}
+
+	androidData := map[string]string{"push.title": m.Title, "push.body": m.Body}
+	maps.Copy(androidData, m.Data)
+
 	apnsHeaders := object{
+		"apns-push-type":  "alert",
 		"apns-priority":   "10",
 		"apns-expiration": strconv.FormatInt(now.Unix()+seconds, 10),
 	}
-	aps := object{"sound": "default"}
+	aps := object{"alert": object{"title": m.Title, "body": m.Body}, "sound": "default"}
 	if m.CollapseKey != "" {
-		android["collapse_key"] = m.CollapseKey    // while the phone is offline
-		androidNotification["tag"] = m.CollapseKey // once it is on screen
+		androidData["push.tag"] = m.CollapseKey
 		apnsHeaders["apns-collapse-id"] = m.CollapseKey
 		aps["thread-id"] = m.CollapseKey
 	}
 	if m.Channel != "" {
-		androidNotification["channel_id"] = m.Channel
+		androidData["push.channel"] = m.Channel
 	}
-	android["notification"] = androidNotification
 	message := object{
 		"fid": deviceID,
-		// The system shows these itself, so they arrive when the app isn't running.
-		"notification": object{"title": m.Title, "body": m.Body},
-		"android":      android,
-		"apns":         object{"headers": apnsHeaders, "payload": object{"aps": aps}},
+		"android": object{
+			"priority": "HIGH", // wakes a phone that is dozing
+			"ttl":      strconv.FormatInt(seconds, 10) + "s",
+			"data":     androidData,
+		},
+		"apns": object{"headers": apnsHeaders, "payload": object{"aps": aps}},
 	}
 	if len(m.Data) > 0 {
 		message["data"] = m.Data

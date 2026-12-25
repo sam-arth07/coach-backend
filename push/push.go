@@ -39,8 +39,8 @@ type Message struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
 	// Data reaches the app when the notification is opened, for example to
-	// decide which screen to show. Keys must not start with "google" or "gcm",
-	// or be "from" or "message_type".
+	// decide which screen to show. Keys must not start with "google", "gcm" or
+	// "push.", or be "from" or "message_type".
 	Data map[string]string `json:"data,omitempty"`
 	// CollapseKey groups notifications of which only the newest matters. A new
 	// one replaces an earlier one that is unsent or still on screen. At most 64 bytes.
@@ -100,6 +100,15 @@ func (s *Service) Register(ctx context.Context, userID, deviceID string) error {
 		}
 		return nil
 	})
+}
+
+// Forget removes the user's devices, and with them everything unsent. For when
+// an account is deleted; signing out needs nothing here.
+func (s *Service) Forget(ctx context.Context, tx DB, userID string) error {
+	if _, err := tx.Exec(ctx, `DELETE FROM push_devices WHERE user_id = $1`, userID); err != nil {
+		return fmt.Errorf("push: forget user: %w", err)
+	}
+	return nil
 }
 
 // Enqueue queues m for every device of userID. Pass the transaction that makes

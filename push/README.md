@@ -2,7 +2,8 @@
 
 Sends notifications to Android and iOS through Firebase Cloud Messaging. Nothing here knows
 about Coach, so it can be copied to another Go app with a Postgres database. The matching app
-side is the `push` module in the Coach app's repository.
+side is the `push` module in the Coach app's repository. The two belong together: on Android that
+module builds the notification from what this one sends.
 
 ## What it takes care of
 
