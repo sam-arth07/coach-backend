@@ -26,11 +26,8 @@ BRANCH = "review-learnings"
 LEARNINGS = "LEARNINGS.md"
 MAX_LEARNINGS = 80
 SEVERITY = {"critical": "🔴 Critical", "major": "🟠 Major", "minor": "🟡 Minor"}
-VERDICT = {
-    "looks_good": "Looks good to merge",
-    "needs_changes": "Needs changes before merging",
-    "needs_discussion": "Needs a decision from you",
-}
+BLOCKING = ("critical", "major")
+STATUS = "Claude review"
 
 
 # --- GitHub -----------------------------------------------------------------------------
@@ -107,7 +104,8 @@ def discussion():
     ]
     return {
         "reviews": [
-            {"author": r["user"]["login"], "commit": r["commit_id"], "body": r["body"]} for r in reviews
+            {"id": r["id"], "author": r["user"]["login"], "commit": r["commit_id"], "body": r["body"]}
+            for r in reviews
         ],
         "inline_comments": [
             {
@@ -128,6 +126,29 @@ def discussion():
 
 def reviewed_commits(talk):
     return [r["commit"] for r in talk["reviews"] if r["author"] == BOT and MARKER in r["body"]]
+
+
+def earlier_blockers(talk):
+    """The reviewer's own critical and major findings, which must all be settled before an LGTM.
+    Findings outside the diff have no comment of their own, so their whole review is listed."""
+
+    def blocks(body):
+        return any(f"**{SEVERITY[name]} ·" in body for name in BLOCKING)
+
+    return [
+        {"id": f"comment-{c['id']}", "path": c["path"], "line": c["line"], "body": c["body"]}
+        for c in talk["inline_comments"]
+        if c["author"] == BOT and not c["reply_to"] and blocks(c["body"])
+    ] + [
+        {"id": f"review-{r['id']}", "body": r["body"]}
+        for r in talk["reviews"]
+        if r["author"] == BOT and MARKER in r["body"] and blocks(r["body"])
+    ]
+
+
+def set_status(head, state, description, url=None):
+    body = {"state": state, "context": STATUS, "description": description}
+    api("POST", f"repos/{repo()}/statuses/{head}", body | ({"target_url": url} if url else {}))
 
 
 # --- Learnings --------------------------------------------------------------------------
@@ -277,7 +298,24 @@ def quiet(text):
     return "".join(p if i % 2 else re.sub(r"@(?=\w)", "@\u200b", p) for i, p in enumerate(parts))
 
 
-def build_review(result, lines, head):
+def still_open(result, blockers):
+    """Earlier blockers that the agent did not clear. One it forgot to mention counts as open."""
+    said = {e["id"]: e for e in result["earlier"]}
+    notes = []
+    for blocker in blockers:
+        entry = said.get(blocker["id"], {"state": "open", "note": "The reviewer did not check this one again."})
+        if entry["state"] == "open":
+            place = f"`{blocker['path']}:{blocker['line']}`" if "path" in blocker else "An earlier review"
+            notes.append(f"- {place}: {entry['note']}")
+    return notes
+
+
+def is_lgtm(result, open_notes):
+    blocked = open_notes or any(f["severity"] in BLOCKING for f in result["findings"])
+    return result["verdict"] == "looks_good" and not blocked
+
+
+def build_review(result, lines, head, open_notes=()):
     inline, elsewhere = [], []
     for finding in result["findings"]:
         path = finding["path"].removeprefix("pr-head/")
@@ -291,10 +329,12 @@ def build_review(result, lines, head):
     ]
     body = [
         MARKER,
-        f"## {VERDICT[result['verdict']]}",
+        f"## {'✅ LGTM' if is_lgtm(result, open_notes) else '⏳ Not yet'} for {head[:7]}",
         result["summary"],
-        f"Findings: {', '.join(counts) or 'none'}.",
+        f"New findings: {', '.join(counts) or 'none'}.",
     ]
+    if open_notes:
+        body += ["### Still open from earlier reviews", "\n".join(open_notes)]
     if elsewhere:
         body += ["### Outside the changed lines", *elsewhere]
     body.append(
@@ -315,14 +355,18 @@ def review_context():
     write("commits.txt", git("log", "--format=%h %s%n%b", f"{base}..HEAD"))
     write("pull-request.json", {"title": pr["title"], "body": pr["body"], "draft": pr["draft"], "head": head})
     write("discussion.json", talk)
+    write("earlier-blockers.json", earlier_blockers(talk))
     write("learnings.md", shared_learnings())
+    set_status(head, "pending", "Reviewing")
+    set_output("head", head)
     set_output("run", "true")
 
 
 def post_review():
     result = json.loads(os.environ["RESULT"])
     head = json.loads((CONTEXT / "pull-request.json").read_text())["head"]
-    review = build_review(result, commentable_lines((CONTEXT / "diff.patch").read_text()), head)
+    open_notes = still_open(result, json.loads((CONTEXT / "earlier-blockers.json").read_text()))
+    review = build_review(result, commentable_lines((CONTEXT / "diff.patch").read_text()), head, open_notes)
     try:
         posted = api("POST", pull("/reviews"), review)
     except urllib.error.HTTPError as error:
@@ -330,7 +374,11 @@ def post_review():
             raise
         # One rejected position rejects the whole review, so keep the findings as one comment.
         print(f"::warning::GitHub refused the inline comments: {error.read().decode()}")
-        posted = api("POST", pull("/reviews"), build_review(result, {}, head))
+        posted = api("POST", pull("/reviews"), build_review(result, {}, head, open_notes))
+    if is_lgtm(result, open_notes):
+        set_status(head, "success", "LGTM", posted["html_url"])
+    else:
+        set_status(head, "failure", "Not yet: see the review", posted["html_url"])
     print(posted["html_url"])
 
 

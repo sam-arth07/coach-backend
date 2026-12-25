@@ -8,7 +8,7 @@ name: Claude review
 
 on:
   pull_request:
-    types: [opened, reopened, ready_for_review, closed]
+    types: [opened, synchronize, reopened, ready_for_review, closed]
   workflow_dispatch:
     inputs:
       pr:
@@ -37,9 +37,11 @@ jobs:
     timeout-minutes: 30
     concurrency:
       group: claude-review-${{ github.event.pull_request.number || inputs.pr }}
+      cancel-in-progress: true # a newer push makes the running review out of date
     permissions:
       contents: read
       pull-requests: write
+      statuses: write # the "Claude review" status that says LGTM or not yet
     steps:
       # The reviewer's own files come from the default branch, so a pull request cannot
       # rewrite the rules it is reviewed by. Its code is only ever read, from pr-head/.
@@ -84,13 +86,22 @@ jobs:
             --max-turns 80
             --permission-mode default
             --allowedTools "Skill,Read,Grep,Glob"
-            --json-schema '{"type":"object","additionalProperties":false,"required":["summary","verdict","findings"],"properties":{"summary":{"type":"string"},"verdict":{"enum":["looks_good","needs_changes","needs_discussion"]},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["path","line","severity","category","title","body"],"properties":{"path":{"type":"string"},"line":{"type":"integer"},"severity":{"enum":["critical","major","minor"]},"category":{"enum":["security","performance","correctness","maintainability"]},"title":{"type":"string"},"body":{"type":"string"}}}}}}'
+            --json-schema '{"type":"object","additionalProperties":false,"required":["summary","verdict","earlier","findings"],"properties":{"summary":{"type":"string"},"verdict":{"enum":["looks_good","needs_changes","needs_discussion"]},"earlier":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["id","state","note"],"properties":{"id":{"type":"string"},"state":{"enum":["fixed","answered","open"]},"note":{"type":"string"}}}},"findings":{"type":"array","items":{"type":"object","additionalProperties":false,"required":["path","line","severity","category","title","body"],"properties":{"path":{"type":"string"},"line":{"type":"integer"},"severity":{"enum":["critical","major","minor"]},"category":{"enum":["security","performance","correctness","maintainability"]},"title":{"type":"string"},"body":{"type":"string"}}}}}}'
 
       - name: Post the review
         if: steps.context.outputs.run == 'true'
         env:
           RESULT: ${{ steps.claude.outputs.structured_output }}
         run: python3 .github/claude-review/review.py post-review
+
+      - name: Say that the review did not finish
+        if: failure() && steps.context.outputs.head != ''
+        env:
+          HEAD_SHA: ${{ steps.context.outputs.head }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        run: |
+          gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=error -f context="Claude review" \
+            -f description="The review did not finish" -f target_url="$RUN_URL"
 
   learn:
     if: >-

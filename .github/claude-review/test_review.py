@@ -37,7 +37,7 @@ def finding(**changes):
 
 
 def result(*findings):
-    return {"summary": "Adds x.", "verdict": "needs_changes", "findings": list(findings)}
+    return {"summary": "Adds x.", "verdict": "needs_changes", "earlier": [], "findings": list(findings)}
 
 
 def http_error(code):
@@ -80,13 +80,61 @@ class ReviewTest(unittest.TestCase):
             return {"html_url": "url"}
 
         with mock.patch.object(review, "api", api), mock.patch.object(
-            review.Path, "read_text", lambda self: DIFF if self.name == "diff.patch" else '{"head": "abc"}'
+            review.Path,
+            "read_text",
+            lambda self: {"diff.patch": DIFF, "earlier-blockers.json": "[]"}.get(self.name, '{"head": "abc"}'),
         ), mock.patch.dict(
             os.environ, RESULT=json.dumps(result(finding())), GITHUB_REPOSITORY="o/r", PR_NUMBER="7"
         ):
             review.post_review()
         self.assertEqual(calls[1]["comments"], [])
         self.assertIn("Breaks", calls[1]["body"])
+        self.assertEqual(calls[2]["state"], "failure")
+
+
+class VerdictTest(unittest.TestCase):
+    BLOCKERS = [{"id": "comment-1", "path": "a.kt", "line": 2, "body": "x"}]
+
+    def lgtm(self, *findings, verdict="looks_good", earlier=(), blockers=()):
+        given = {**result(*findings), "verdict": verdict, "earlier": list(earlier)}
+        return review.is_lgtm(given, review.still_open(given, blockers))
+
+    def test_minor_findings_do_not_block(self):
+        self.assertTrue(self.lgtm())
+        self.assertTrue(self.lgtm(finding(severity="minor")))
+
+    def test_blocking_findings_win_over_the_agents_own_verdict(self):
+        self.assertFalse(self.lgtm(finding(severity="major")))
+        self.assertFalse(self.lgtm(finding(severity="critical")))
+        self.assertFalse(self.lgtm(verdict="needs_discussion"))
+
+    def test_every_earlier_blocker_must_be_settled(self):
+        def entry(state):
+            return {"id": "comment-1", "state": state, "note": "n"}
+
+        self.assertFalse(self.lgtm(blockers=self.BLOCKERS))
+        self.assertFalse(self.lgtm(blockers=self.BLOCKERS, earlier=[entry("open")]))
+        self.assertTrue(self.lgtm(blockers=self.BLOCKERS, earlier=[entry("fixed")]))
+        self.assertTrue(self.lgtm(blockers=self.BLOCKERS, earlier=[entry("answered")]))
+
+    def test_earlier_blockers_are_the_reviewers_own_serious_findings(self):
+        text = review.build_review(result(finding()), review.commentable_lines(DIFF), "abc")["comments"][0]["body"]
+        minor = text.replace("🟠 Major", "🟡 Minor")
+
+        def comment(number, author, body, reply_to=None):
+            return {"id": number, "author": author, "body": body, "reply_to": reply_to, "path": "a.kt", "line": 2}
+
+        outside = review.build_review(result(finding()), {}, "abc")["body"]
+        talk = {
+            "inline_comments": [
+                comment(1, review.BOT, text),
+                comment(2, review.BOT, minor),
+                comment(3, "sam", text),
+                comment(4, review.BOT, text, reply_to=1),
+            ],
+            "reviews": [{"id": 5, "author": review.BOT, "body": outside, "commit": "abc"}],
+        }
+        self.assertEqual([b["id"] for b in review.earlier_blockers(talk)], ["comment-1", "review-5"])
 
 
 class LearningsTest(unittest.TestCase):

@@ -4,7 +4,7 @@
 
 | When | What happens |
 |---|---|
-| A pull request is opened, reopened or marked ready | The agent runs `/engineering:code-review` and posts one review with inline comments. A commit that already has a review is skipped. |
+| A pull request is opened, reopened, marked ready or pushed to | A new agent runs `/engineering:code-review`, posts one review with inline comments, and sets the `Claude review` status on that commit. A commit that already has a review is skipped. |
 | A pull request closes | A second agent looks at which comments were fixed, rejected or missed, and updates the learnings. |
 | You run the workflow by hand with a pull request number | The pull request is reviewed again. |
 
@@ -12,7 +12,15 @@ The learnings are in `LEARNINGS.md` on the `review-learnings` branch, which has 
 Every reviewer reads that file and the one in the sibling repository
 (`SHARED_LEARNINGS_REPOS` in the workflow). You can edit it by hand.
 
-Reviews are comments only. They never approve or block a merge. Pull requests from forks
+## When to merge
+
+Merge only when the `Claude review` status on the newest commit is green, which means LGTM.
+It turns green when the review has no critical or major finding and every earlier one is
+fixed, or answered with a reason that the reviewer checked. Minor findings do not hold it
+back. A new push needs a new LGTM. After answering a finding without a push, run the
+workflow by hand to get a new verdict.
+
+GitHub does not enforce this unless `Claude review` is a required status check. Pull requests from forks
 and bots are not reviewed: GitHub does not give those runs the secret.
 
 ## Setup
