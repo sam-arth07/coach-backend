@@ -1,0 +1,70 @@
+-- name: GetBookingSettings :one
+SELECT * FROM booking_settings WHERE coach_user_id = $1;
+
+-- name: ListBookingHours :many
+SELECT * FROM booking_hours WHERE coach_user_id = $1 ORDER BY day_of_week, start_minute;
+
+-- name: UpsertBookingSettings :exec
+INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes)
+VALUES ($1, $2, $3)
+ON CONFLICT (coach_user_id) DO UPDATE
+SET time_zone = EXCLUDED.time_zone, session_minutes = EXCLUDED.session_minutes, updated_at = now();
+
+-- name: DeleteBookingHours :exec
+DELETE FROM booking_hours WHERE coach_user_id = $1;
+
+-- name: InsertBookingHours :exec
+INSERT INTO booking_hours (coach_user_id, day_of_week, start_minute, end_minute) VALUES ($1, $2, $3, $4);
+
+-- name: GetBookableCoach :one
+-- What a booking needs to know about the coach. internal/coach owns the table.
+SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1;
+
+-- name: ListTakenTimes :many
+SELECT starts_at, ends_at FROM bookings
+WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > sqlc.arg('from_time') AND starts_at < sqlc.arg('to_time');
+
+-- name: GetBookingIDByRequestID :one
+SELECT id FROM bookings WHERE coachee_user_id = $1 AND request_id = $2;
+
+-- name: LockBookingCalendar :exec
+-- Bookings of one coach go in one at a time. Two that overlap would otherwise
+-- wait for each other in the exclusion constraint, which ends in a deadlock error.
+SELECT 1 FROM booking_settings WHERE coach_user_id = $1 FOR UPDATE;
+
+-- name: CountUpcomingBookings :one
+SELECT count(*) FROM bookings
+WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'CONFIRMED' AND starts_at > now();
+
+-- name: InsertBooking :one
+INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+RETURNING id;
+
+-- name: CancelBooking :execrows
+-- Changes nothing when it was cancelled already or the session has started.
+UPDATE bookings
+SET status = 'CANCELLED', cancelled_by_coach = sqlc.arg('by_coach')::boolean, updated_at = now()
+WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now();
+
+-- name: GetBooking :one
+SELECT * FROM booking_details WHERE id = $1;
+
+-- name: ListBookingsAsCoach :many
+-- Upcoming ones soonest first, past ones latest first.
+SELECT * FROM booking_details
+WHERE coach_user_id = $1 AND upcoming = sqlc.arg('upcoming')::boolean
+ORDER BY CASE WHEN sqlc.arg('upcoming')::boolean THEN starts_at END, starts_at DESC, id
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountBookingsAsCoach :one
+SELECT count(*) FROM booking_details WHERE coach_user_id = $1 AND upcoming = sqlc.arg('upcoming')::boolean;
+
+-- name: ListBookingsAsCoachee :many
+SELECT * FROM booking_details
+WHERE coachee_user_id = $1 AND upcoming = sqlc.arg('upcoming')::boolean
+ORDER BY CASE WHEN sqlc.arg('upcoming')::boolean THEN starts_at END, starts_at DESC, id
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountBookingsAsCoachee :one
+SELECT count(*) FROM booking_details WHERE coachee_user_id = $1 AND upcoming = sqlc.arg('upcoming')::boolean;

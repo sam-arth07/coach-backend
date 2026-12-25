@@ -1,0 +1,19 @@
+package booking
+
+import "github.com/go-chi/chi/v5"
+
+// RegisterRoutes implements httpserver.RouteRegistrar.
+func (h *Handler) RegisterRoutes(r chi.Router) {
+	r.Get("/coaches/{id}/slots", h.getSlots)
+
+	r.Group(func(r chi.Router) {
+		r.Use(h.authRepo.Middleware())
+
+		r.Get("/me/booking-hours", h.getHours)
+		r.Put("/me/booking-hours", h.putHours)
+		r.Get("/me/bookings", h.list)
+		r.Post("/bookings", h.create)
+		r.Get("/bookings/{id}", h.get)
+		r.Post("/bookings/{id}/cancel", h.cancel)
+	})
+}

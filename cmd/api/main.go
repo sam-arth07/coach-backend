@@ -16,6 +16,7 @@ import (
 	schema "coach-backend/db"
 	"coach-backend/internal/admin"
 	"coach-backend/internal/auth"
+	"coach-backend/internal/booking"
 	"coach-backend/internal/coach"
 	"coach-backend/internal/coachee"
 	"coach-backend/internal/interest"
@@ -83,6 +84,7 @@ func run() error {
 	clerk.SetKey(cfg.ClerkSecretKey)
 	authRepo := auth.NewRepository(pool)
 	messagingRepo := messaging.NewRepository(pool)
+	coachRepo := coach.NewRepository(pool, photoRefs)
 
 	responsivenessJob := jobs.NewResponsivenessJob(pool)
 	scheduler := jobs.NewScheduler(responsivenessJob)
@@ -90,12 +92,13 @@ func run() error {
 
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
-		coach.NewHandler(coach.NewRepository(pool, photoRefs), authRepo, coach.WithFeatureFlags(flags)),
+		coach.NewHandler(coachRepo, authRepo, coach.WithFeatureFlags(flags)),
 		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
 		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
+		booking.NewHandler(booking.NewRepository(pool, messagingRepo, coachRepo), authRepo, photoRefs),
 		admin.NewHandler(pool, cfg.AdminAPIKey),
 	)
 

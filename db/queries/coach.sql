@@ -277,6 +277,10 @@ DELETE FROM session_packages WHERE coach_user_id = $1;
 -- name: InsertSessionPackage :exec
 INSERT INTO session_packages (coach_user_id, name, hourly_price, monthly_price, note) VALUES ($1, $2, $3, $4, $5);
 
+-- name: ListBookableDays :many
+-- The weekdays a coach can be booked on. internal/booking owns the table.
+SELECT DISTINCT day_of_week FROM booking_hours WHERE coach_user_id = $1;
+
 -- name: DeleteSessionDays :exec
 DELETE FROM session_days WHERE coach_user_id = $1;
 

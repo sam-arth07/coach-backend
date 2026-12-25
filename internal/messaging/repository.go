@@ -326,6 +326,21 @@ func (r *Repository) AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 	return err
 }
 
+// AddCoachMessage is AddCoacheeMessage for the coach's side. A coach never
+// starts a conversation, so the pair must already have one.
+func (r *Repository) AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error {
+	qtx := r.q.WithTx(tx)
+	threadID, err := qtx.GetThreadIDByCoachAndCoachee(ctx, sqlcgen.GetThreadIDByCoachAndCoacheeParams{
+		CoachUserID:   coachUserID,
+		CoacheeUserID: coacheeUserID,
+	})
+	if err != nil {
+		return fmt.Errorf("find thread: %w", err)
+	}
+	_, err = appendMessage(ctx, qtx, threadID, true, text, pgtype.UUID{})
+	return err
+}
+
 // addCoacheeMessage finds or creates the pair's single thread and appends text
 // to it. UNIQUE (coach_user_id, coachee_user_id) is what prevents a forked
 // thread: a concurrent first message blocks on the insert until the other

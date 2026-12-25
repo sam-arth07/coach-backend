@@ -9,6 +9,56 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type Booking struct {
+	ID               uuid.UUID          `json:"id"`
+	CoachUserID      uuid.UUID          `json:"coach_user_id"`
+	CoacheeUserID    uuid.UUID          `json:"coachee_user_id"`
+	StartsAt         pgtype.Timestamptz `json:"starts_at"`
+	EndsAt           pgtype.Timestamptz `json:"ends_at"`
+	DeliveryMode     string             `json:"delivery_mode"`
+	Price            int32              `json:"price"`
+	Note             string             `json:"note"`
+	Status           string             `json:"status"`
+	CancelledByCoach *bool              `json:"cancelled_by_coach"`
+	RequestID        pgtype.UUID        `json:"request_id"`
+	CreatedAt        pgtype.Timestamptz `json:"created_at"`
+	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+}
+
+type BookingDetail struct {
+	ID               uuid.UUID          `json:"id"`
+	CoachUserID      uuid.UUID          `json:"coach_user_id"`
+	CoacheeUserID    uuid.UUID          `json:"coachee_user_id"`
+	StartsAt         pgtype.Timestamptz `json:"starts_at"`
+	EndsAt           pgtype.Timestamptz `json:"ends_at"`
+	DeliveryMode     string             `json:"delivery_mode"`
+	Price            int32              `json:"price"`
+	Note             string             `json:"note"`
+	Status           string             `json:"status"`
+	CancelledByCoach *bool              `json:"cancelled_by_coach"`
+	Upcoming         bool               `json:"upcoming"`
+	CoachName        string             `json:"coach_name"`
+	CoachPhotoRef    *string            `json:"coach_photo_ref"`
+	CoachLocation    string             `json:"coach_location"`
+	CoacheeName      string             `json:"coachee_name"`
+	CoacheePhotoRef  *string            `json:"coachee_photo_ref"`
+	ThreadID         uuid.UUID          `json:"thread_id"`
+}
+
+type BookingHour struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	DayOfWeek   string    `json:"day_of_week"`
+	StartMinute int32     `json:"start_minute"`
+	EndMinute   int32     `json:"end_minute"`
+}
+
+type BookingSetting struct {
+	CoachUserID    uuid.UUID          `json:"coach_user_id"`
+	TimeZone       string             `json:"time_zone"`
+	SessionMinutes int32              `json:"session_minutes"`
+	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Category struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
