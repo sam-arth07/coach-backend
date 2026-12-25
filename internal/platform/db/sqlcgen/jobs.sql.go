@@ -22,6 +22,9 @@ SELECT
         )
     ) AS replied_threads
 FROM threads t
+JOIN users coachee ON coachee.id = t.coachee_user_id
+WHERE coachee.deleted_at IS NULL
+   OR EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach)
 GROUP BY t.coach_user_id
 `
 
@@ -33,7 +36,9 @@ type ComputeCoachReplyRatesRow struct {
 
 // One row per coach that has at least one thread: total distinct threads,
 // and how many of those threads contain at least one coach-sent message.
-// Coaches with zero threads simply don't appear here (see internal/jobs,
+// A thread whose learner deleted their account before the coach answered is
+// left out, because nobody can answer it any more.
+// Coaches with zero such threads simply don't appear here (see internal/jobs,
 // which skips writing a responsiveness_stats row for them entirely).
 func (q *Queries) ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error) {
 	rows, err := q.db.Query(ctx, computeCoachReplyRates)
@@ -53,6 +58,16 @@ func (q *Queries) ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachRep
 		return nil, err
 	}
 	return items, nil
+}
+
+const deleteResponsivenessStats = `-- name: DeleteResponsivenessStats :exec
+DELETE FROM responsiveness_stats
+`
+
+// Run before writing the new ones, so a coach who has none any more loses the old.
+func (q *Queries) DeleteResponsivenessStats(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteResponsivenessStats)
+	return err
 }
 
 const upsertResponsivenessStat = `-- name: UpsertResponsivenessStat :exec

@@ -59,25 +59,35 @@ func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.
 const getCoachThreadStats = `-- name: GetCoachThreadStats :one
 SELECT count(*) AS total,
        count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
+       count(*) FILTER (WHERE r.replied) AS replied,
+       count(*) FILTER (WHERE r.replied OR coachee.deleted_at IS NULL) AS answerable
 FROM threads t
+JOIN users coachee ON coachee.id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach) AS replied
+) r
 WHERE t.coach_user_id = $1
 `
 
 type GetCoachThreadStatsRow struct {
-	Total   int64 `json:"total"`
-	Unread  int64 `json:"unread"`
-	Replied int64 `json:"replied"`
+	Total      int64 `json:"total"`
+	Unread     int64 `json:"unread"`
+	Replied    int64 `json:"replied"`
+	Answerable int64 `json:"answerable"`
 }
 
 // The coach home's numbers in one read. A thread counts as replied once the
-// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+// coach has sent anything in it. One that can't be answered because the learner
+// deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error) {
 	row := q.db.QueryRow(ctx, getCoachThreadStats, coachUserID)
 	var i GetCoachThreadStatsRow
-	err := row.Scan(&i.Total, &i.Unread, &i.Replied)
+	err := row.Scan(
+		&i.Total,
+		&i.Unread,
+		&i.Replied,
+		&i.Answerable,
+	)
 	return i, err
 }
 

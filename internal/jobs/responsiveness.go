@@ -88,6 +88,9 @@ func (j *ResponsivenessJob) run(ctx context.Context) (int, error) {
 		return 0, fmt.Errorf("compute reply rates: %w", err)
 	}
 
+	if err := q.DeleteResponsivenessStats(ctx); err != nil {
+		return 0, fmt.Errorf("delete old stats: %w", err)
+	}
 	for _, row := range rows {
 		percent, tier := ComputeReplyRateTier(row.TotalThreads, row.RepliedThreads)
 		if err := q.UpsertResponsivenessStat(ctx, sqlcgen.UpsertResponsivenessStatParams{

@@ -111,13 +111,17 @@ SELECT availability_set FROM coach_profiles WHERE user_id = $1;
 
 -- name: GetCoachThreadStats :one
 -- The coach home's numbers in one read. A thread counts as replied once the
--- coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+-- coach has sent anything in it. One that can't be answered because the learner
+-- deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 SELECT count(*) AS total,
        count(*) FILTER (WHERE t.unread_by_coach) AS unread,
-       count(*) FILTER (WHERE EXISTS (
-           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
-       )) AS replied
+       count(*) FILTER (WHERE r.replied) AS replied,
+       count(*) FILTER (WHERE r.replied OR coachee.deleted_at IS NULL) AS answerable
 FROM threads t
+JOIN users coachee ON coachee.id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT EXISTS (SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach) AS replied
+) r
 WHERE t.coach_user_id = $1;
 
 -- name: LockUsersForMessage :many

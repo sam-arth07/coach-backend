@@ -422,12 +422,33 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 		return fmt.Errorf("list bookings: %w", err)
 	}
 	for _, b := range bookings {
-		if err := r.cancel(ctx, tx, q, b, b.CoachUserID == userID, "This account was deleted."); err != nil {
+		if err := r.cancelForDeletion(ctx, tx, b, b.CoachUserID == userID); err != nil {
 			return err
 		}
 	}
 	if err := q.DeleteBookingSettings(ctx, userID); err != nil {
 		return fmt.Errorf("delete booking settings: %w", err)
+	}
+	return nil
+}
+
+// cancelForDeletion skips a booking that the other side has just cancelled. The
+// savepoint takes back the chat message about it.
+func (r *Repository) cancelForDeletion(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool) error {
+	savepoint, err := tx.Begin(ctx)
+	if err != nil {
+		return fmt.Errorf("begin savepoint: %w", err)
+	}
+	defer savepoint.Rollback(ctx) // no-op once committed
+	err = r.cancel(ctx, savepoint, r.q.WithTx(savepoint), b, byCoach, "This account was deleted.")
+	if errors.Is(err, errStarted) {
+		return nil
+	}
+	if err != nil {
+		return err
+	}
+	if err := savepoint.Commit(ctx); err != nil {
+		return fmt.Errorf("release savepoint: %w", err)
 	}
 	return nil
 }

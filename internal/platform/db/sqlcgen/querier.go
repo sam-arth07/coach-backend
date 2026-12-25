@@ -21,7 +21,9 @@ type Querier interface {
 	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
 	// One row per coach that has at least one thread: total distinct threads,
 	// and how many of those threads contain at least one coach-sent message.
-	// Coaches with zero threads simply don't appear here (see internal/jobs,
+	// A thread whose learner deleted their account before the coach answered is
+	// left out, because nobody can answer it any more.
+	// Coaches with zero such threads simply don't appear here (see internal/jobs,
 	// which skips writing a responsiveness_stats row for them entirely).
 	ComputeCoachReplyRates(ctx context.Context) ([]ComputeCoachReplyRatesRow, error)
 	CountBookingsAsCoach(ctx context.Context, arg CountBookingsAsCoachParams) (int64, error)
@@ -44,6 +46,8 @@ type Querier interface {
 	DeleteCoachCategories(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
+	// Run before writing the new ones, so a coach who has none any more loses the old.
+	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionDays(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionPackages(ctx context.Context, coachUserID uuid.UUID) error
@@ -52,6 +56,7 @@ type Querier interface {
 	// and price_per_session no discovery query returns it.
 	EraseCoachProfile(ctx context.Context, userID uuid.UUID) error
 	// The row stays: conversations, sessions and reviews show its name.
+	// It is created for someone who never saved a profile, for the same reason.
 	EraseCoacheeProfile(ctx context.Context, userID uuid.UUID) error
 	// The rows stay, because the number of people interested in a coach is counted from them.
 	EraseInterestMessages(ctx context.Context, coacheeUserID pgtype.UUID) error
@@ -105,7 +110,8 @@ type Querier interface {
 	// See CLAUDE.md "Ownership boundary example".
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
 	// The coach home's numbers in one read. A thread counts as replied once the
-	// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+	// coach has sent anything in it. One that can't be answered because the learner
+	// deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error)

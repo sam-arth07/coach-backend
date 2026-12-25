@@ -7,8 +7,11 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"coach-backend/internal/coach"
+	"coach-backend/internal/jobs"
+	"coach-backend/internal/messaging"
 )
 
 // leftovers lists every column of every table that still holds needle.
@@ -204,6 +207,101 @@ func TestSweepCatchesAPhotoUploadedDuringTheDeletion(t *testing.T) {
 	}
 	if w := a.request(nil, "GET", link.Ref, nil); w.Code != http.StatusNotFound {
 		t.Errorf("late photo: status = %d, want 404", w.Code)
+	}
+}
+
+func TestLearnerWhoLeavesUnansweredDoesNotLowerTheReplyRate(t *testing.T) {
+	a := newAPI(t)
+	c := a.newCoach()
+	gone := a.newUser("COACHEE") // never saved a profile
+	a.newThread(gone, c)
+	job := jobs.NewResponsivenessJob(a.pool)
+	if n, err := job.Run(context.Background()); err != nil || n != 1 {
+		t.Fatalf("job updated %d coaches, err = %v", n, err)
+	}
+
+	a.do(gone, "DELETE", "/me", nil, http.StatusNoContent, nil)
+
+	if threads := a.threads(c, "coach"); len(threads) != 1 || threads[0].CoacheeName != "Deleted account" {
+		t.Errorf("threads = %+v", threads)
+	}
+	var stats messaging.ThreadStats
+	a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &stats)
+	if stats.Total != 1 || stats.ReplyRatePercent != nil {
+		t.Errorf("stats = %+v, want 1 thread and no reply rate", stats)
+	}
+	if _, err := job.Run(context.Background()); err != nil || a.count("responsiveness_stats") != 0 {
+		t.Errorf("the coach still has a reply rate, err = %v", err)
+	}
+
+	answered := a.newLearner("Ravi")
+	a.send(c, a.newThread(answered, c).ID, "Hi")
+	a.do(answered, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &stats)
+	if stats.ReplyRatePercent == nil || *stats.ReplyRatePercent != 100 {
+		t.Errorf("stats = %+v, want the answered one to count", stats)
+	}
+}
+
+func TestDeletionWhileTheOtherSideCancels(t *testing.T) {
+	a := newAPI(t)
+	ctx := context.Background()
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	slots := a.slots(c)
+	first, second := a.book(learner, c, slots[0]), a.book(learner, c, slots[1])
+
+	// The coach's cancellation, stopped halfway.
+	tx, err := a.pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer tx.Rollback(ctx) // no-op once committed
+	for _, sql := range []string{
+		`UPDATE threads SET unread_by_coachee = true WHERE id = $1`,
+		`UPDATE bookings SET status = 'CANCELLED', cancelled_by_coach = true WHERE id = $1`,
+	} {
+		id := first.ID
+		if strings.Contains(sql, "threads") {
+			id = first.ThreadID
+		}
+		if _, err := tx.Exec(ctx, sql, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var wg sync.WaitGroup
+	wg.Go(func() {
+		if w := a.request(learner, "DELETE", "/me", nil); w.Code != http.StatusNoContent {
+			t.Errorf("deletion: %d %s", w.Code, w.Body)
+		}
+	})
+	for waiting := false; !waiting; time.Sleep(10 * time.Millisecond) {
+		if err := a.pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
+			WHERE datname = current_database() AND wait_event_type = 'Lock')`).Scan(&waiting); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tx.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	past := a.bookings(c, "coach", "past")
+	if len(past) != 2 {
+		t.Fatalf("past sessions = %+v", past)
+	}
+	for _, b := range past {
+		if byCoach := b.CancelledByCoach != nil && *b.CancelledByCoach; b.Status != "CANCELLED" || byCoach != (b.ID == first.ID) {
+			t.Errorf("session = %+v, want the first cancelled by the coach and %s by the learner", b, second.ID)
+		}
+	}
+	told := 0
+	for _, text := range a.messages(c, first.ThreadID) {
+		if strings.HasSuffix(text, "This account was deleted.") {
+			told++
+		}
+	}
+	if told != 1 {
+		t.Errorf("the coach was told about %d sessions, want only the second", told)
 	}
 }
 
