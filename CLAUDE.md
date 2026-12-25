@@ -16,7 +16,7 @@ Sized for ~1000 users. Go modular monolith, single Postgres DB, all hosting free
 | PR2 | Clerk auth middleware, user/role sync (`GET /me`, `POST /me/role`) | done |
 | PR3 | Coach discovery + coach's own profile + ranking scorer | done |
 | PR4 | Coachee profile | done |
-| PR5 | Media (presigned S3 upload) | done |
+| PR5 | Media (presigned upload to S3, or to disk in local dev) | done |
 | PR6 | Interests/leads | done |
 | PR7 | Reviews | done |
 | PR8 | Messaging (threads/messages) | done |
@@ -120,7 +120,7 @@ All accounts are free-tier / GitHub Student Pack — **nothing paid for in this 
 |---|---|---|
 | Clerk | Auth (phone OTP, session JWTs) | Yes — `internal/auth` |
 | Neon | Postgres (hosted preprod/prod) | Yes — just `DATABASE_URL` |
-| LocalStack | S3-compatible storage, offline dev | Yes — `internal/platform/storage`, generic S3 client |
+| (none) | Photos in local dev | `storage.Disk`, a folder on disk, when `S3_BUCKET` is blank and `APP_ENV=local` |
 | Cloudflare R2 / AWS S3 | S3-compatible storage, hosted | Yes — same client, different `S3_ENDPOINT` |
 | Sentry | Error tracking | Yes — no-ops if `SENTRY_DSN` unset |
 | ConfigCat | Feature flags | Yes — `internal/platform/featureflag`, no-ops if `CONFIGCAT_SDK_KEY` unset |
@@ -151,6 +151,12 @@ Anything that depends on SQL, a constraint, a transaction or more than one domai
 `internal/apitest`: real router, real Clerk JWT verification (local key), real Postgres via
 `internal/platform/db/dbtest`. Set `TEST_DATABASE_URL` or these are skipped (CI fails instead).
 Fakes are for handler validation only; they passed while the core flow was broken.
+
+## Photos
+
+The database holds photo *keys* (`media/{ownerID}/{photoID}.jpg`), never URLs. `storage.Refs` builds
+the URL on the way out and, on the way in, accepts only a photo the caller uploaded. Any new photo
+column must go through it both ways. A ref starting with `/` is relative to the API's base URL.
 
 ## Conventions for new domain PRs
 

@@ -14,6 +14,7 @@ import (
 	"coach-backend/internal/auth"
 	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
 )
 
 // fakeRepo is an in-memory stand-in for *Repository, keyed by user id, so
@@ -78,7 +79,7 @@ func TestSaveProfile_UpsertsAndRoundTripsThroughFetch(t *testing.T) {
 	h := &Handler{repo: repo}
 	u := auth.User{ID: uuid.New(), Roles: []string{"COACHEE"}}
 
-	photoRef := "img://profile/1"
+	photoRef := "/" + string(storage.NewKey(u.ID, ".jpg"))
 	req := putProfileRequest{Name: "Asha", PhotoRef: &photoRef, Location: "Pune"}
 
 	saved, err := h.saveProfile(context.Background(), u, req)

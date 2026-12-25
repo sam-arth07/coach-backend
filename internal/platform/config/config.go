@@ -21,14 +21,16 @@ type Config struct {
 	// admin-role concept anywhere else in this system. See internal/admin.
 	AdminAPIKey string
 
-	// S3-compatible object storage (LocalStack locally, R2/S3 hosted).
+	// S3-compatible object storage for photos. With no bucket set, local
+	// development keeps photos in MediaDir and hosted environments refuse uploads.
 	S3Endpoint        string
 	S3Region          string
 	S3Bucket          string
 	S3AccessKeyID     string
 	S3SecretAccessKey string
 	S3ForcePathStyle  bool
-	S3PublicBaseURL   string // if set, media refs are served from this base instead of presigned GETs
+	S3PublicBaseURL   string // public address of the bucket or its CDN; without it photos go through this API
+	MediaDir          string
 
 	SentryDSN       string
 	ConfigCatSDKKey string
@@ -53,6 +55,7 @@ func Load() (Config, error) {
 		S3SecretAccessKey: os.Getenv("S3_SECRET_ACCESS_KEY"),
 		S3ForcePathStyle:  getEnvBool("S3_FORCE_PATH_STYLE", true),
 		S3PublicBaseURL:   os.Getenv("S3_PUBLIC_BASE_URL"),
+		MediaDir:          getEnv("MEDIA_DIR", "data/media"),
 		SentryDSN:         os.Getenv("SENTRY_DSN"),
 		ConfigCatSDKKey:   os.Getenv("CONFIGCAT_SDK_KEY"),
 		MSG91AuthKey:      os.Getenv("MSG91_AUTH_KEY"),

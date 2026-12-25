@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
@@ -59,15 +60,15 @@ func run() error {
 	flags := featureflag.New(cfg.ConfigCatSDKKey)
 	defer flags.Close()
 
-	storageClient := storage.New(storage.Config{
-		Endpoint:        cfg.S3Endpoint,
-		Region:          cfg.S3Region,
-		Bucket:          cfg.S3Bucket,
-		AccessKeyID:     cfg.S3AccessKeyID,
-		SecretAccessKey: cfg.S3SecretAccessKey,
-		ForcePathStyle:  cfg.S3ForcePathStyle,
-		PublicBaseURL:   cfg.S3PublicBaseURL,
-	})
+	photos, err := photoStore(cfg)
+	if err != nil {
+		return err
+	}
+	log.Info("photo storage", "type", fmt.Sprintf("%T", photos))
+	photoRefs := storage.NewRefs("")
+	if cfg.S3Bucket != "" {
+		photoRefs = storage.NewRefs(cfg.S3PublicBaseURL)
+	}
 
 	clerk.SetKey(cfg.ClerkSecretKey)
 	authRepo := auth.NewRepository(pool)
@@ -79,9 +80,9 @@ func run() error {
 
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
-		coach.NewHandler(coach.NewRepository(pool), authRepo, coach.WithFeatureFlags(flags)),
-		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
-		media.NewHandler(storageClient, authRepo),
+		coach.NewHandler(coach.NewRepository(pool, photoRefs), authRepo, coach.WithFeatureFlags(flags)),
+		coachee.NewHandler(coachee.NewRepository(pool), authRepo, photoRefs),
+		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
 		review.NewHandler(review.NewRepository(pool), authRepo),
 		messaging.NewHandler(messagingRepo, authRepo),
@@ -109,4 +110,22 @@ func run() error {
 	err = srv.Shutdown(shutdownCtx)
 	scheduler.Stop() // must run before the deferred pool.Close() above
 	return err
+}
+
+func photoStore(cfg config.Config) (storage.Store, error) {
+	switch {
+	case cfg.S3Bucket != "":
+		return storage.NewS3(storage.S3Config{
+			Endpoint:        cfg.S3Endpoint,
+			Region:          cfg.S3Region,
+			Bucket:          cfg.S3Bucket,
+			AccessKeyID:     cfg.S3AccessKeyID,
+			SecretAccessKey: cfg.S3SecretAccessKey,
+			ForcePathStyle:  cfg.S3ForcePathStyle,
+		}), nil
+	case cfg.IsLocal():
+		return storage.NewDisk(cfg.MediaDir)
+	default:
+		return storage.Unavailable{}, nil
+	}
 }

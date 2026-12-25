@@ -1,13 +1,11 @@
 // Package media implements the presigned-upload flow described in
-// docs/backend-implementation-guide.md §6: the client asks this API for a
-// short-lived presigned PUT URL, uploads bytes directly to object storage,
-// and the ref handed back is immediately usable — no separate "confirm"
-// round-trip, because the ref *is* the final CDN URL (see storage.Client.RefFor).
+// docs/backend-implementation-guide.md §6: the client asks for a short-lived
+// upload URL, PUTs the photo there, and puts the ref it was given on a profile.
+// There is no separate "confirm" call.
 //
-// There is no `media` table and no other domain-specific state here: the ref
-// this package returns is opaque and other domains (coach, coachee, ...)
-// store it in their own columns (Coach.photoUrl, CoachProfile.photoRef,
-// etc). This package does not know or care who ends up holding the ref.
+// There is no `media` table and no other state here. The profile domains
+// (coach, coachee) store the photo's key in their own columns, and
+// storage.Refs turns it into the address clients load it from.
 package media
 
 import (
@@ -30,61 +28,29 @@ var contentTypeExtensions = map[string]string{
 	"image/webp": ".webp",
 }
 
-// Service holds the presign business logic: content-type validation and
-// storage-key generation, then delegates the actual presigning to the S3
-// client. Kept separate from Handler so it's testable without an HTTP
-// request/response pair.
+// Service holds the presign business logic, separate from Handler so it's
+// testable without an HTTP request/response pair.
 type Service struct {
-	storage *storage.Client
+	store storage.Store
+	refs  storage.Refs
 }
 
-func NewService(storageClient *storage.Client) *Service {
-	return &Service{storage: storageClient}
+func NewService(store storage.Store, refs storage.Refs) *Service {
+	return &Service{store: store, refs: refs}
 }
 
-// validateContentType checks contentType against the allowlist and returns
-// the file extension to use for the storage key. Pure function, no I/O —
-// unit tested directly without needing a storage client at all.
-func validateContentType(contentType string) (ext string, err error) {
+// Presign returns a URL to upload one photo to, and the ref to store on a
+// profile afterwards.
+func (s *Service) Presign(ctx context.Context, userID uuid.UUID, contentType string) (uploadURL, ref string, err error) {
 	ext, ok := contentTypeExtensions[contentType]
 	if !ok {
-		return "", apierror.Validation("contentType must be one of image/jpeg, image/png, image/webp")
+		return "", "", apierror.Validation("contentType must be one of image/jpeg, image/png, image/webp")
 	}
-	return ext, nil
-}
-
-// buildKey generates the storage key for a new upload:
-// media/{userID}/{uploadID}{ext}. Pure function, no I/O.
-func buildKey(userID, uploadID uuid.UUID, ext string) string {
-	return fmt.Sprintf("media/%s/%s%s", userID, uploadID, ext)
-}
-
-// Presign validates contentType, generates a fresh storage key scoped to
-// userID, and asks the storage client for a presigned PUT URL. The returned
-// ref is the final, permanent reference the caller (or whichever domain the
-// caller is about to hand it to, e.g. Coach.photoUrl) stores — there is no
-// separate confirm step, per guide §6's recommended "ref is the final CDN
-// URL" pattern.
-//
-// This package intentionally does not expose a GET /media/{ref} endpoint.
-// The guide's recommended pattern serves refs as direct public URLs (bucket
-// configured with S3_PUBLIC_BASE_URL, or a CDN in front of it), so the
-// client fetches the ref directly and never calls back into this API to
-// read media. If the bucket ever needs to be private, storage.Client
-// already has PresignDownload for that case and a GET fallback endpoint
-// could be added then — not needed for the guide's recommended pattern, so
-// it's not built now.
-func (s *Service) Presign(ctx context.Context, userID uuid.UUID, contentType string) (uploadURL, ref string, err error) {
-	ext, err := validateContentType(contentType)
-	if err != nil {
-		return "", "", err
-	}
-
-	key := buildKey(userID, uuid.New(), ext)
-
-	uploadURL, ref, err = s.storage.PresignUpload(ctx, key, contentType)
+	key := storage.NewKey(userID, ext)
+	uploadURL, err = s.store.PresignUpload(ctx, key, contentType)
 	if err != nil {
 		return "", "", fmt.Errorf("presign upload: %w", err)
 	}
+	ref, _ = s.refs.URL(string(key))
 	return uploadURL, ref, nil
 }

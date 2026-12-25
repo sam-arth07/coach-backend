@@ -15,9 +15,9 @@ services:
       timeout: 5s
       retries: 10
 
-  # Local S3-compatible storage for fully offline media testing.
+  # Local S3-compatible storage.
   # Not started by default — `docker compose --profile storage up` to include it.
-  # Prefer the hosted LocalStack instance (see .env.example) when online.
+  # Only needed to exercise the S3 code path; see "Photos" in README.md.
   localstack:
     image: localstack/localstack:3
     profiles: ["storage"]
