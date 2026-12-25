@@ -125,6 +125,31 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, listResponse[QueryThread]{Items: items, Total: total})
 }
 
+// threadStats handles GET /me/threads/stats. Coaches only: it's the summary on
+// their home screen, and it covers every thread rather than one page of them.
+func (h *Handler) threadStats(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	if !auth.HasRole(u, "COACH") {
+		apierror.Write(w, r, apierror.Forbidden("you do not hold the COACH role"))
+		return
+	}
+	row, err := h.repo.CoachThreadStats(r.Context(), u.ID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	stats := ThreadStats{Total: row.Total, Unread: row.Unread, Replied: row.Replied}
+	if row.Total > 0 {
+		percent := ReplyRatePercent(row.Total, row.Replied)
+		stats.ReplyRatePercent = &percent
+	}
+	writeJSON(w, http.StatusOK, stats)
+}
+
 // parseThreadID reads the {id} URL param. A malformed id can never match a
 // real thread, so it's reported the same as "not found" rather than a 422 —
 // the caller learns nothing more from the distinction.

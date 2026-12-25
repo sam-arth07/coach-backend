@@ -13,6 +13,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Use(h.authRepo.Middleware())
 
 		r.Get("/me/threads", h.listThreads)
+		r.Get("/me/threads/stats", h.threadStats)
 		r.Post("/threads", h.createThread)
 		r.Get("/threads/{id}/messages", h.getMessages)
 		r.Get("/threads/{id}/has-reply", h.hasReply)

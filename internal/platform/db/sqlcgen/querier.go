@@ -12,6 +12,7 @@ import (
 
 type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
+	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
 	CoachProfileExistsForThread(ctx context.Context, userID uuid.UUID) (bool, error)
 	// One row per coach that has at least one thread: total distinct threads,
@@ -47,6 +48,11 @@ type Querier interface {
 	// AND price_per_session IS NOT NULL) so an in-progress onboarding profile
 	// never surfaces through any discovery endpoint.
 	//
+	// The queries that list coaches also require availability_set: a coach who
+	// turned off "accepting new coachees" is told they are hidden. GetCoachByID
+	// doesn't, because people who already chat with them still open their page. It
+	// returns the flag instead.
+	//
 	// rating/ratingCount are deliberately NOT computed here. sqlc's built-in
 	// (non-database) nullability analyzer never marks an AVG()-derived output
 	// column as nullable — tried as a correlated scalar subquery, a LEFT JOIN to
@@ -68,6 +74,9 @@ type Querier interface {
 	// row) — internal/interest does not own coach_profiles, it only reads it.
 	// See CLAUDE.md "Ownership boundary example".
 	GetCoachProfileUserID(ctx context.Context, userID uuid.UUID) (uuid.UUID, error)
+	// The coach home's numbers in one read. A thread counts as replied once the
+	// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
 	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)

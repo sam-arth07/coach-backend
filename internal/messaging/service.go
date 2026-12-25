@@ -1,6 +1,10 @@
 package messaging
 
-import "github.com/google/uuid"
+import (
+	"math"
+
+	"github.com/google/uuid"
+)
 
 // previewMaxLen bounds threads.last_message_preview — see the guide §5.7's
 // "sensible truncation" note for POST /threads/{id}/messages.
@@ -53,4 +57,14 @@ func unreadForViewer(unreadByCoach, unreadByCoachee, asCoach bool) bool {
 		return unreadByCoach
 	}
 	return unreadByCoachee
+}
+
+// ReplyRatePercent is the share of a coach's threads they have replied to,
+// 0 without threads. internal/jobs uses it for the public tier, so the number
+// a coach sees is the one they are ranked by.
+func ReplyRatePercent(total, replied int64) int {
+	if total <= 0 {
+		return 0
+	}
+	return int(math.Round(100 * float64(replied) / float64(total)))
 }

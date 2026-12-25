@@ -58,6 +58,9 @@ type Coach struct {
 	Certifications     []Certification  `json:"certifications"`
 	VerificationStatus string           `json:"verificationStatus"`
 	ResponsiveTier     string           `json:"responsiveTier"`
+	// AcceptingRequests is false for a coach who paused new coachees. Lists
+	// leave such coaches out, so only GET /coaches/{id} can return false.
+	AcceptingRequests bool `json:"acceptingRequests"`
 }
 
 // CoachProfile is the signed-in coach's own editable profile — edit-oriented

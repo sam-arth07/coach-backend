@@ -77,6 +77,62 @@ func TestCoachProfileOptionalFields(t *testing.T) {
 	a.do(nil, "GET", "/coaches/"+c.id.String(), nil, http.StatusNotFound, nil)
 }
 
+func TestPausedCoachIsHiddenButKeepsChats(t *testing.T) {
+	a := newAPI(t)
+	c, regular, newcomer := a.newCoach(), a.newLearner("Ravi"), a.newLearner("Mira")
+	if _, err := a.pool.Exec(context.Background(), `UPDATE coach_profiles SET is_featured = true`); err != nil {
+		t.Fatal(err)
+	}
+	a.do(regular, "POST", "/interests", interestBody(c, "hi"), http.StatusCreated, nil)
+
+	listed := func() (counts []int) {
+		for _, path := range []string{"/coaches", "/coaches/ranked", "/coaches?categoryId=music", "/coaches/search?q=guitar"} {
+			var p page[coach.Coach]
+			a.do(nil, "GET", path, nil, http.StatusOK, &p)
+			counts = append(counts, len(p.Items), p.Total)
+		}
+		var featured []coach.Coach
+		a.do(nil, "GET", "/coaches/featured", nil, http.StatusOK, &featured)
+		return append(counts, len(featured))
+	}
+	setAccepting := func(on bool) {
+		body := profileBody()
+		body["availabilitySet"] = on
+		a.do(c, "PUT", "/me/coach-profile", body, http.StatusOK, nil)
+		var got coach.Coach
+		a.do(nil, "GET", "/coaches/"+c.id.String(), nil, http.StatusOK, &got)
+		if got.AcceptingRequests != on {
+			t.Errorf("acceptingRequests = %v, want %v", got.AcceptingRequests, on)
+		}
+	}
+
+	setAccepting(false)
+	if got := listed(); slices.Max(got) != 0 {
+		t.Errorf("a paused coach is still listed: %v", got)
+	}
+
+	start := obj{"coachId": c.id, "firstMessage": "hello"}
+	var refused apierror.Error
+	a.do(newcomer, "POST", "/interests", interestBody(c, "hello"), http.StatusConflict, &refused)
+	if refused.Code != "COACH_NOT_ACCEPTING" {
+		t.Errorf("code = %q", refused.Code)
+	}
+	a.do(newcomer, "POST", "/threads", start, http.StatusConflict, nil)
+	if in, th := a.count("interests"), a.count("threads"); in != 1 || th != 1 {
+		t.Errorf("interests, threads = %d, %d; want only the earlier ones", in, th)
+	}
+
+	// Someone the coach already talks to isn't a new coachee.
+	a.do(regular, "POST", "/threads", start, http.StatusOK, nil)
+	a.do(c, "POST", "/threads/"+a.threads(c, "coach")[0].ID+"/messages", obj{"text": "still here"}, http.StatusCreated, nil)
+
+	setAccepting(true)
+	if got := listed(); slices.Min(got) != 1 {
+		t.Errorf("after resuming, listed = %v, want 1 everywhere", got)
+	}
+	a.do(newcomer, "POST", "/interests", interestBody(c, "hello"), http.StatusCreated, nil)
+}
+
 func TestInterestReachesBothInboxes(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newCoach(), a.newLearner("Ravi")

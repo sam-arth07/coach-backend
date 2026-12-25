@@ -91,3 +91,17 @@ SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach = 
 
 -- name: CoachProfileExistsForThread :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists;
+
+-- name: CoachAcceptsNewThreads :one
+SELECT availability_set FROM coach_profiles WHERE user_id = $1;
+
+-- name: GetCoachThreadStats :one
+-- The coach home's numbers in one read. A thread counts as replied once the
+-- coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+SELECT count(*) AS total,
+       count(*) FILTER (WHERE t.unread_by_coach) AS unread,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
+       )) AS replied
+FROM threads t
+WHERE t.coach_user_id = $1;
