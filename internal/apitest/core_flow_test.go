@@ -64,11 +64,15 @@ func TestCoachProfileOptionalFields(t *testing.T) {
 	// Clearing the fields unlists the coach. location must come back as "",
 	// since null fails to decode in the app.
 	cleared := profileBody()
-	cleared["deliveryMode"], cleared["subcategory"], cleared["location"] = nil, "  ", ""
-	var got obj
-	a.do(c, "PUT", "/me/coach-profile", cleared, http.StatusOK, &got)
-	if got["deliveryMode"] != nil || got["subcategory"] != nil || got["location"] != "" {
-		t.Errorf("cleared profile = %v", got)
+	cleared["subcategory"], cleared["location"] = "  ", ""
+	for _, empty := range []any{nil, ""} {
+		a.do(c, "PUT", "/me/coach-profile", profileBody(), http.StatusOK, nil)
+		cleared["deliveryMode"] = empty
+		var got obj
+		a.do(c, "PUT", "/me/coach-profile", cleared, http.StatusOK, &got)
+		if got["deliveryMode"] != nil || got["subcategory"] != nil || got["location"] != "" {
+			t.Errorf("profile cleared with %#v = %v", empty, got)
+		}
 	}
 	a.do(nil, "GET", "/coaches/"+c.id.String(), nil, http.StatusNotFound, nil)
 }

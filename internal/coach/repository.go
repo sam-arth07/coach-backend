@@ -406,7 +406,7 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		PhotoRef:        profile.PhotoRef,
 		Bio:             profile.Bio,
 		Subcategory:     trimToNil(derefString(profile.Subcategory.Value)),
-		DeliveryMode:    profile.DeliveryMode.Value,
+		DeliveryMode:    trimToNil(derefString(profile.DeliveryMode.Value)),
 		Location:        trimToNil(derefString(profile.Location.Value)),
 		SetSubcategory:  profile.Subcategory.Sent,
 		SetDeliveryMode: profile.DeliveryMode.Sent,

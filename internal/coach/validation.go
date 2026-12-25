@@ -23,7 +23,7 @@ func validateProfileWrite(p coachProfileUpdate) error {
 	if p.ExperienceYears != nil && *p.ExperienceYears < 0 {
 		return validationErrorf("experienceYears must not be negative")
 	}
-	if mode := p.DeliveryMode.Value; mode != nil {
+	if mode := trimToNil(derefString(p.DeliveryMode.Value)); mode != nil {
 		if _, ok := validDeliveryModes[*mode]; !ok {
 			return validationErrorf("deliveryMode has invalid value %q", *mode)
 		}
