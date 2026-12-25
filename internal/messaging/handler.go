@@ -50,7 +50,7 @@ func toQueryMessage(m sqlcgen.Message) QueryMessage {
 func pagination(r *http.Request) (limit, offset int32) {
 	limit, offset = 20, 0
 	if v := r.URL.Query().Get("limit"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+		if n, err := strconv.ParseInt(v, 10, 32); err == nil && n > 0 {
 			limit = int32(n)
 		}
 	}
@@ -58,7 +58,7 @@ func pagination(r *http.Request) (limit, offset int32) {
 		limit = 100
 	}
 	if v := r.URL.Query().Get("offset"); v != "" {
-		if n, err := strconv.Atoi(v); err == nil && n >= 0 {
+		if n, err := strconv.ParseInt(v, 10, 32); err == nil && n >= 0 {
 			offset = int32(n)
 		}
 	}

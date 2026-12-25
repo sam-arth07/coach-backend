@@ -92,7 +92,7 @@ func (j *ResponsivenessJob) run(ctx context.Context) (int, error) {
 		percent, tier := ComputeReplyRateTier(row.TotalThreads, row.RepliedThreads)
 		if err := q.UpsertResponsivenessStat(ctx, sqlcgen.UpsertResponsivenessStatParams{
 			CoachUserID:      row.CoachUserID,
-			ReplyRatePercent: int32(percent),
+			ReplyRatePercent: int32(percent), //nolint:gosec // a percentage, 0-100
 			ResponsiveTier:   tier,
 		}); err != nil {
 			return 0, fmt.Errorf("upsert responsiveness stat for coach %s: %w", row.CoachUserID, err)

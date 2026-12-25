@@ -19,7 +19,7 @@ Modular monolith, single Postgres DB, sized for ~1000 users. All hosting is free
 
 ## Prerequisites
 
-- [Go 1.23+](https://go.dev/dl/)
+- [Go 1.26+](https://go.dev/dl/) (it downloads the exact version pinned in `go.mod` itself)
 - [Docker Desktop](https://www.docker.com/products/docker-desktop/) (for local Postgres)
 - `sqlc` and `migrate` CLIs:
   ```
@@ -145,6 +145,24 @@ app has something realistic to browse against a real backend. Idempotent — che
 known seed row first and no-ops if already seeded. Local/preprod only, never run against prod.
 Seeded identities are fake (`clerk_user_id` like `seed_clerk_c1`, no real Clerk account behind
 them) — you can't sign in as them through the app, they're for browsing/read-path testing only.
+
+## Merge checks
+
+Every pull request runs `.github/workflows/ci.yml` and `codeql.yml`. **All checks passed** is
+green only when every job in `ci.yml` is, so it's the one to mark as required.
+
+| Check | Fails when | Run it locally |
+|---|---|---|
+| Lint | formatting or a rule in `.golangci.yml` is broken | `make lint` (`make fmt` fixes formatting) |
+| Repository hygiene | a file is over 500 KB, a secret is committed, or a workflow is invalid | `make check-files secrets lint-workflows` |
+| Generated code | `go.mod`/`go.sum` or the sqlc output is stale | `make check-generated` |
+| Migrations | a file is unpaired, misnumbered or edited after merging, or `down` doesn't undo `up` | `make check-migrations`; `make check-migrations-roundtrip` with `DATABASE_URL` set to an **empty** database |
+| Vulnerabilities | our code calls something with a known vulnerability | `make vuln` |
+| Docker image | the image doesn't build, or doesn't start and reach Postgres | `docker build .` |
+| build-test | vet, build or a test fails | `make vet build test` |
+
+Tool versions are pinned in the `Makefile`. Dependabot proposes dependency and action updates
+once a month.
 
 ## API surface
 

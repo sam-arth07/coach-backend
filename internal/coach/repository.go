@@ -115,8 +115,8 @@ func (r *Repository) ListCategories(ctx context.Context) ([]Category, error) {
 func (r *Repository) ListCoaches(ctx context.Context, categoryID *string, limit, offset int) ([]Coach, int, error) {
 	rows, err := r.q.ListCoaches(ctx, sqlcgen.ListCoachesParams{
 		CategoryID:  categoryID,
-		LimitCount:  int32(limit),
-		OffsetCount: int32(offset),
+		LimitCount:  toInt32(limit),
+		OffsetCount: toInt32(offset),
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list coaches: %w", err)
@@ -181,8 +181,8 @@ func (r *Repository) GetCoachByID(ctx context.Context, id uuid.UUID) (Coach, err
 func (r *Repository) SearchCoaches(ctx context.Context, query string, limit, offset int) ([]Coach, int, error) {
 	rows, err := r.q.SearchCoaches(ctx, sqlcgen.SearchCoachesParams{
 		Query:       query,
-		LimitCount:  int32(limit),
-		OffsetCount: int32(offset),
+		LimitCount:  toInt32(limit),
+		OffsetCount: toInt32(offset),
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("search coaches: %w", err)
@@ -456,8 +456,8 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 	}
 	for _, p := range profile.Packages {
 		if err := qtx.InsertSessionPackage(ctx, sqlcgen.InsertSessionPackageParams{
-			CoachUserID: userID, Name: p.Name, HourlyPrice: int32(p.HourlyPrice),
-			MonthlyPrice: int32(p.MonthlyPrice), Note: p.Note,
+			CoachUserID: userID, Name: p.Name, HourlyPrice: toInt32(p.HourlyPrice),
+			MonthlyPrice: toInt32(p.MonthlyPrice), Note: p.Note,
 		}); err != nil {
 			return fmt.Errorf("insert package: %w", err)
 		}
@@ -514,6 +514,6 @@ func intPtrToInt32Ptr(p *int) *int32 {
 	if p == nil {
 		return nil
 	}
-	v := int32(*p)
+	v := toInt32(*p)
 	return &v
 }
