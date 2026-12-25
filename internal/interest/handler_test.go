@@ -54,6 +54,10 @@ func (f *fakeRepo) CreateInterest(ctx context.Context, coachID, coacheeID uuid.U
 	return row, nil
 }
 
+func coachee(id uuid.UUID) auth.User {
+	return auth.User{ID: id, Roles: []string{"COACHEE"}}
+}
+
 func newTestHandler(repo interestRepository) *Handler {
 	return &Handler{repo: repo}
 }
@@ -76,7 +80,7 @@ func TestCreateInterest_Success(t *testing.T) {
 	repo := &fakeRepo{coachExists: true}
 	h := newTestHandler(repo)
 
-	w := doHandleCreate(t, h, auth.User{ID: coacheeID}, createInterestRequest{
+	w := doHandleCreate(t, h, coachee(coacheeID), createInterestRequest{
 		CoachID:      coachID.String(),
 		CoachName:    "Should Be Ignored",
 		ServiceName:  "1:1 coaching",
@@ -119,9 +123,10 @@ func TestCreateInterest_UnknownCoach_404(t *testing.T) {
 	repo := &fakeRepo{coachExists: false}
 	h := newTestHandler(repo)
 
-	w := doHandleCreate(t, h, auth.User{ID: uuid.New()}, createInterestRequest{
+	w := doHandleCreate(t, h, coachee(uuid.New()), createInterestRequest{
 		CoachID:      uuid.New().String(),
 		ServiceName:  "1:1 coaching",
+		Message:      "Hi",
 		ConsentGiven: true,
 	})
 
@@ -144,9 +149,10 @@ func TestCreateInterest_InvalidCoachID_422(t *testing.T) {
 	repo := &fakeRepo{coachExists: true}
 	h := newTestHandler(repo)
 
-	w := doHandleCreate(t, h, auth.User{ID: uuid.New()}, createInterestRequest{
+	w := doHandleCreate(t, h, coachee(uuid.New()), createInterestRequest{
 		CoachID:      "not-a-uuid",
 		ServiceName:  "1:1 coaching",
+		Message:      "Hi",
 		ConsentGiven: true,
 	})
 
@@ -162,14 +168,50 @@ func TestCreateInterest_MissingServiceName_422(t *testing.T) {
 	repo := &fakeRepo{coachExists: true}
 	h := newTestHandler(repo)
 
-	w := doHandleCreate(t, h, auth.User{ID: uuid.New()}, createInterestRequest{
+	w := doHandleCreate(t, h, coachee(uuid.New()), createInterestRequest{
 		CoachID:      uuid.New().String(),
 		ServiceName:  "",
+		Message:      "Hi",
 		ConsentGiven: true,
 	})
 
 	if w.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusUnprocessableEntity, w.Body.String())
+	}
+}
+
+func TestCreateInterest_BlankMessage_422(t *testing.T) {
+	repo := &fakeRepo{coachExists: true}
+	w := doHandleCreate(t, newTestHandler(repo), coachee(uuid.New()), createInterestRequest{
+		CoachID:      uuid.New().String(),
+		ServiceName:  "1:1 coaching",
+		Message:      "  \n",
+		ConsentGiven: true,
+	})
+
+	if w.Code != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusUnprocessableEntity, w.Body.String())
+	}
+	if repo.createCalls != 0 {
+		t.Errorf("CreateInterest should not be called for a blank message, got %d calls", repo.createCalls)
+	}
+}
+
+func TestCreateInterest_NotACoachee_403(t *testing.T) {
+	repo := &fakeRepo{coachExists: true}
+	caller := auth.User{ID: uuid.New(), Roles: []string{"COACH"}}
+	w := doHandleCreate(t, newTestHandler(repo), caller, createInterestRequest{
+		CoachID:      uuid.New().String(),
+		ServiceName:  "1:1 coaching",
+		Message:      "Hi",
+		ConsentGiven: true,
+	})
+
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("status = %d, want %d; body=%s", w.Code, http.StatusForbidden, w.Body.String())
+	}
+	if repo.createCalls != 0 {
+		t.Errorf("CreateInterest should not be called without the COACHEE role, got %d calls", repo.createCalls)
 	}
 }
 
@@ -181,9 +223,10 @@ func TestCreateInterest_RepoError_500(t *testing.T) {
 	}
 	h := newTestHandler(repo)
 
-	w := doHandleCreate(t, h, auth.User{ID: uuid.New()}, createInterestRequest{
+	w := doHandleCreate(t, h, coachee(uuid.New()), createInterestRequest{
 		CoachID:      uuid.New().String(),
 		ServiceName:  "1:1 coaching",
+		Message:      "Hi",
 		ConsentGiven: true,
 	})
 
@@ -199,6 +242,7 @@ func TestCreateInterest_NoAuthContext_401(t *testing.T) {
 	buf, _ := json.Marshal(createInterestRequest{
 		CoachID:      uuid.New().String(),
 		ServiceName:  "1:1 coaching",
+		Message:      "Hi",
 		ConsentGiven: true,
 	})
 	req := httptest.NewRequest(http.MethodPost, "/interests", bytes.NewReader(buf))

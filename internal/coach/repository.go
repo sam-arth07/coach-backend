@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"strings"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -369,6 +370,9 @@ func (r *Repository) GetCoachProfile(ctx context.Context, userID uuid.UUID) (Coa
 		GalleryRefs:        galleryRefs,
 		Bio:                row.Bio,
 		CategoryIDs:        categoryIDs,
+		Subcategory:        row.Subcategory,
+		DeliveryMode:       row.DeliveryMode,
+		Location:           derefString(row.Location),
 		ExperienceYears:    int32PtrToIntPtr(row.ExperienceYears),
 		PricePerSession:    int32PtrToIntPtr(row.PricePerSession),
 		AvailabilitySet:    row.AvailabilitySet,
@@ -401,6 +405,9 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		Name:            profile.Name,
 		PhotoRef:        profile.PhotoRef,
 		Bio:             profile.Bio,
+		Subcategory:     trimToNil(derefString(profile.Subcategory)),
+		DeliveryMode:    profile.DeliveryMode,
+		Location:        trimToNil(profile.Location),
 		PricePerSession: priceParam,
 		ExperienceYears: expParam,
 		AvailabilitySet: profile.AvailabilitySet,
@@ -466,6 +473,16 @@ func (r *Repository) UpsertCoachProfile(ctx context.Context, userID uuid.UUID, p
 		return fmt.Errorf("commit tx: %w", err)
 	}
 	return nil
+}
+
+// trimToNil stores blank optional text as NULL, so "not set" has exactly one
+// representation in the database.
+func trimToNil(s string) *string {
+	s = strings.TrimSpace(s)
+	if s == "" {
+		return nil
+	}
+	return &s
 }
 
 func derefString(p *string) string {

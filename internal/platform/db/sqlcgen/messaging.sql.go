@@ -65,51 +65,20 @@ func (q *Queries) GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, erro
 	return i, err
 }
 
-const getThreadWithNamesByCoachAndCoachee = `-- name: GetThreadWithNamesByCoachAndCoachee :one
-SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
-       t.unread_by_coach, t.unread_by_coachee, t.created_at,
-       COALESCE(cp.name, '') AS coach_name,
-       COALESCE(cop.name, '') AS coachee_name
-FROM threads t
-JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
-LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
-WHERE t.coach_user_id = $1 AND t.coachee_user_id = $2
+const getThreadIDByCoachAndCoachee = `-- name: GetThreadIDByCoachAndCoachee :one
+SELECT id FROM threads WHERE coach_user_id = $1 AND coachee_user_id = $2
 `
 
-type GetThreadWithNamesByCoachAndCoacheeParams struct {
+type GetThreadIDByCoachAndCoacheeParams struct {
 	CoachUserID   uuid.UUID `json:"coach_user_id"`
 	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
 }
 
-type GetThreadWithNamesByCoachAndCoacheeRow struct {
-	ID                 uuid.UUID          `json:"id"`
-	CoachUserID        uuid.UUID          `json:"coach_user_id"`
-	CoacheeUserID      uuid.UUID          `json:"coachee_user_id"`
-	LastMessagePreview string             `json:"last_message_preview"`
-	LastMessageAt      pgtype.Timestamptz `json:"last_message_at"`
-	UnreadByCoach      bool               `json:"unread_by_coach"`
-	UnreadByCoachee    bool               `json:"unread_by_coachee"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	CoachName          string             `json:"coach_name"`
-	CoacheeName        string             `json:"coachee_name"`
-}
-
-func (q *Queries) GetThreadWithNamesByCoachAndCoachee(ctx context.Context, arg GetThreadWithNamesByCoachAndCoacheeParams) (GetThreadWithNamesByCoachAndCoacheeRow, error) {
-	row := q.db.QueryRow(ctx, getThreadWithNamesByCoachAndCoachee, arg.CoachUserID, arg.CoacheeUserID)
-	var i GetThreadWithNamesByCoachAndCoacheeRow
-	err := row.Scan(
-		&i.ID,
-		&i.CoachUserID,
-		&i.CoacheeUserID,
-		&i.LastMessagePreview,
-		&i.LastMessageAt,
-		&i.UnreadByCoach,
-		&i.UnreadByCoachee,
-		&i.CreatedAt,
-		&i.CoachName,
-		&i.CoacheeName,
-	)
-	return i, err
+func (q *Queries) GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThreadIDByCoachAndCoacheeParams) (uuid.UUID, error) {
+	row := q.db.QueryRow(ctx, getThreadIDByCoachAndCoachee, arg.CoachUserID, arg.CoacheeUserID)
+	var id uuid.UUID
+	err := row.Scan(&id)
+	return id, err
 }
 
 const getThreadWithNamesByID = `-- name: GetThreadWithNamesByID :one
@@ -406,5 +375,26 @@ func (q *Queries) UpdateThreadAfterMessage(ctx context.Context, arg UpdateThread
 		arg.UnreadByCoach,
 		arg.UnreadByCoachee,
 	)
+	return err
+}
+
+const updateThreadAfterOutreach = `-- name: UpdateThreadAfterOutreach :exec
+UPDATE threads
+SET last_message_preview = $2,
+    last_message_at = now(),
+    unread_by_coach = true
+WHERE id = $1
+`
+
+type UpdateThreadAfterOutreachParams struct {
+	ID                 uuid.UUID `json:"id"`
+	LastMessagePreview string    `json:"last_message_preview"`
+}
+
+// For a coachee message sent from outside the open conversation (send
+// interest, POST /threads). Unlike UpdateThreadAfterMessage it leaves
+// unread_by_coachee alone: they may still have a coach reply they haven't seen.
+func (q *Queries) UpdateThreadAfterOutreach(ctx context.Context, arg UpdateThreadAfterOutreachParams) error {
+	_, err := q.db.Exec(ctx, updateThreadAfterOutreach, arg.ID, arg.LastMessagePreview)
 	return err
 }

@@ -277,10 +277,9 @@ type createThreadRequest struct {
 	FirstMessage string `json:"firstMessage"`
 }
 
-// createThread handles POST /threads. Authed as a coachee; idempotent per
-// (coachId, caller) — see CreateThreadIdempotent for the transaction that
-// enforces this against the DB's UNIQUE(coach_user_id, coachee_user_id)
-// constraint.
+// createThread handles POST /threads. Authed as a coachee. There is one thread
+// per (coach, coachee): the first call creates it, later calls append their
+// message to it, so nothing the coachee wrote is dropped.
 func (h *Handler) createThread(w http.ResponseWriter, r *http.Request) {
 	u, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -318,7 +317,7 @@ func (h *Handler) createThread(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	result, err := h.repo.CreateThreadIdempotent(r.Context(), coachID, u.ID, firstMessage)
+	result, err := h.repo.CreateOrAppendThread(r.Context(), coachID, u.ID, firstMessage)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

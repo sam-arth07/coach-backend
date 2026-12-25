@@ -873,15 +873,18 @@ func (q *Queries) SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([
 
 const upsertCoachProfile = `-- name: UpsertCoachProfile :one
 INSERT INTO coach_profiles (
-    user_id, name, photo_ref, bio, price_per_session, experience_years,
-    availability_set, audience_types, batch_types
+    user_id, name, photo_ref, bio, subcategory, delivery_mode, location,
+    price_per_session, experience_years, availability_set, audience_types, batch_types
 ) VALUES (
-    $1, $2, $3, $4, $5, $6, $7, $8, $9
+    $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12
 )
 ON CONFLICT (user_id) DO UPDATE SET
     name              = EXCLUDED.name,
     photo_ref         = EXCLUDED.photo_ref,
     bio               = EXCLUDED.bio,
+    subcategory       = EXCLUDED.subcategory,
+    delivery_mode     = EXCLUDED.delivery_mode,
+    location          = EXCLUDED.location,
     price_per_session = EXCLUDED.price_per_session,
     experience_years  = EXCLUDED.experience_years,
     availability_set  = EXCLUDED.availability_set,
@@ -898,6 +901,9 @@ type UpsertCoachProfileParams struct {
 	Name            string    `json:"name"`
 	PhotoRef        *string   `json:"photo_ref"`
 	Bio             string    `json:"bio"`
+	Subcategory     *string   `json:"subcategory"`
+	DeliveryMode    *string   `json:"delivery_mode"`
+	Location        *string   `json:"location"`
 	PricePerSession *int32    `json:"price_per_session"`
 	ExperienceYears *int32    `json:"experience_years"`
 	AvailabilitySet bool      `json:"availability_set"`
@@ -923,17 +929,17 @@ type UpsertCoachProfileRow struct {
 	UpdatedAt          pgtype.Timestamptz `json:"updated_at"`
 }
 
-// Deliberately does NOT touch subcategory/delivery_mode/location: the
-// CoachProfile client DTO (guide §3) has no fields for them, so this upsert
-// neither sets them on insert (they stay NULL/default) nor clobbers them on
-// update (they're simply absent from the SET list). See internal/coach
-// package doc comment for the full explanation of this gap.
+// Full replace of every client-editable column (PUT semantics).
+// verification_status and is_featured are absent on purpose: they're admin-set.
 func (q *Queries) UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error) {
 	row := q.db.QueryRow(ctx, upsertCoachProfile,
 		arg.UserID,
 		arg.Name,
 		arg.PhotoRef,
 		arg.Bio,
+		arg.Subcategory,
+		arg.DeliveryMode,
+		arg.Location,
 		arg.PricePerSession,
 		arg.ExperienceYears,
 		arg.AvailabilitySet,

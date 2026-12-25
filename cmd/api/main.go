@@ -71,6 +71,7 @@ func run() error {
 
 	clerk.SetKey(cfg.ClerkSecretKey)
 	authRepo := auth.NewRepository(pool)
+	messagingRepo := messaging.NewRepository(pool)
 
 	responsivenessJob := jobs.NewResponsivenessJob(pool)
 	scheduler := jobs.NewScheduler(responsivenessJob)
@@ -81,9 +82,9 @@ func run() error {
 		coach.NewHandler(coach.NewRepository(pool), authRepo, coach.WithFeatureFlags(flags)),
 		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
 		media.NewHandler(storageClient, authRepo),
-		interest.NewHandler(interest.NewRepository(pool), authRepo),
+		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
 		review.NewHandler(review.NewRepository(pool), authRepo),
-		messaging.NewHandler(messaging.NewRepository(pool), authRepo),
+		messaging.NewHandler(messagingRepo, authRepo),
 		admin.NewHandler(pool, cfg.AdminAPIKey),
 	)
 

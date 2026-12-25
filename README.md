@@ -75,8 +75,12 @@ instance instead (app.localstack.cloud) — same client code, just a different e
 ### Running tests
 
 ```
-go test ./...
+docker compose up -d postgres
+TEST_DATABASE_URL="postgres://coach:coach@localhost:5433/coach?sslmode=disable" go test ./...
 ```
+
+Database tests create a throwaway database per test on that server and drop it afterwards; your
+dev data isn't touched. Without `TEST_DATABASE_URL` they are skipped and only the unit tests run.
 
 ## Hosted setup (preprod / prod)
 

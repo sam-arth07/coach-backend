@@ -17,7 +17,7 @@ import (
 // Repository owns the threads/messages tables (CLAUDE.md's ownership-boundary
 // convention: internal/messaging is the only package that writes to them).
 // It holds the pool directly, not just a *sqlcgen.Queries, because several
-// flows here (mark-read-on-fetch, idempotent create-thread) must run more
+// flows here (mark-read-on-fetch, create-or-append) must run more
 // than one statement atomically — see the pool.Begin usages below.
 type Repository struct {
 	pool *pgxpool.Pool
@@ -72,20 +72,6 @@ func fromListThreadsAsCoacheeRow(row sqlcgen.ListThreadsAsCoacheeRow) ThreadWith
 }
 
 func fromGetThreadWithNamesByIDRow(row sqlcgen.GetThreadWithNamesByIDRow) ThreadWithNames {
-	return ThreadWithNames{
-		ID:                 row.ID,
-		CoachUserID:        row.CoachUserID,
-		CoacheeUserID:      row.CoacheeUserID,
-		LastMessagePreview: row.LastMessagePreview,
-		LastMessageAt:      row.LastMessageAt,
-		UnreadByCoach:      row.UnreadByCoach,
-		UnreadByCoachee:    row.UnreadByCoachee,
-		CoachName:          row.CoachName,
-		CoacheeName:        row.CoacheeName,
-	}
-}
-
-func fromGetThreadWithNamesByCoachAndCoacheeRow(row sqlcgen.GetThreadWithNamesByCoachAndCoacheeRow) ThreadWithNames {
 	return ThreadWithNames{
 		ID:                 row.ID,
 		CoachUserID:        row.CoachUserID,
@@ -263,88 +249,85 @@ func (r *Repository) CoachExists(ctx context.Context, coachUserID uuid.UUID) (bo
 	return exists, nil
 }
 
-// CreateThreadResult is the outcome of the idempotent create-thread flow.
+// CreateThreadResult is the outcome of CreateOrAppendThread.
 type CreateThreadResult struct {
 	Thread ThreadWithNames
-	// Created is true only for a genuinely new thread (caller should get
-	// 201); false means an existing thread was returned as-is (200) — see
-	// decideCreateThreadOutcome in service.go.
+	// Created is true for a new thread (201), false when the message was added
+	// to the pair's existing one (200).
 	Created bool
 }
 
-// CreateThreadIdempotent implements POST /threads' idempotency requirement
-// (guide §5.7 + §8): repeated calls with the same (coachId, caller) pair
-// must return the existing thread, not error and not fork a duplicate.
-//
-// The whole flow — the INSERT ... ON CONFLICT DO NOTHING, the conditional
-// first-message insert, and the follow-up read of the resulting row — runs
-// in one transaction so a concurrent duplicate call can never observe a
-// half-written thread (e.g. a thread row with no first message yet).
-func (r *Repository) CreateThreadIdempotent(ctx context.Context, coachUserID, coacheeUserID uuid.UUID, firstMessage string) (CreateThreadResult, error) {
+// CreateOrAppendThread implements POST /threads: it adds text to the pair's
+// conversation, starting that conversation if there isn't one yet.
+func (r *Repository) CreateOrAppendThread(ctx context.Context, coachUserID, coacheeUserID uuid.UUID, text string) (CreateThreadResult, error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return CreateThreadResult{}, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	qtx := r.q.WithTx(tx)
-
-	id, err := qtx.InsertThreadIfNotExists(ctx, sqlcgen.InsertThreadIfNotExistsParams{
-		CoachUserID:   coachUserID,
-		CoacheeUserID: coacheeUserID,
-	})
-	insertedNewRow := true
-	if errors.Is(err, pgx.ErrNoRows) {
-		// ON CONFLICT DO NOTHING with no matching row returned means the
-		// unique (coach_user_id, coachee_user_id) pair already existed.
-		insertedNewRow = false
-	} else if err != nil {
-		return CreateThreadResult{}, fmt.Errorf("insert thread if not exists: %w", err)
+	id, created, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text)
+	if err != nil {
+		return CreateThreadResult{}, err
 	}
-
-	outcome := decideCreateThreadOutcome(insertedNewRow)
-
-	var result ThreadWithNames
-	if outcome.InsertFirstMessage {
-		if _, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
-			ThreadID:      id,
-			SenderIsCoach: false, // POST /threads is coachee-only, guide §5.7
-			Text:          firstMessage,
-		}); err != nil {
-			return CreateThreadResult{}, fmt.Errorf("insert first message: %w", err)
-		}
-
-		unreadByCoach, unreadByCoachee := unreadFlagsAfterMessage(false)
-		if err := qtx.UpdateThreadAfterMessage(ctx, sqlcgen.UpdateThreadAfterMessageParams{
-			ID:                 id,
-			LastMessagePreview: truncatePreview(firstMessage),
-			UnreadByCoach:      unreadByCoach,
-			UnreadByCoachee:    unreadByCoachee,
-		}); err != nil {
-			return CreateThreadResult{}, fmt.Errorf("update new thread after first message: %w", err)
-		}
-
-		row, err := qtx.GetThreadWithNamesByID(ctx, id)
-		if err != nil {
-			return CreateThreadResult{}, fmt.Errorf("get new thread: %w", err)
-		}
-		result = fromGetThreadWithNamesByIDRow(row)
-	} else {
-		// Conflict: an existing thread already owns this (coach, coachee)
-		// pair. Do NOT insert firstMessage again — just read back what's
-		// there, unmodified.
-		row, err := qtx.GetThreadWithNamesByCoachAndCoachee(ctx, sqlcgen.GetThreadWithNamesByCoachAndCoacheeParams{
-			CoachUserID:   coachUserID,
-			CoacheeUserID: coacheeUserID,
-		})
-		if err != nil {
-			return CreateThreadResult{}, fmt.Errorf("get existing thread: %w", err)
-		}
-		result = fromGetThreadWithNamesByCoachAndCoacheeRow(row)
+	row, err := r.q.WithTx(tx).GetThreadWithNamesByID(ctx, id)
+	if err != nil {
+		return CreateThreadResult{}, fmt.Errorf("get thread: %w", err)
 	}
 
 	if err := tx.Commit(ctx); err != nil {
 		return CreateThreadResult{}, fmt.Errorf("commit tx: %w", err)
 	}
-	return CreateThreadResult{Thread: result, Created: outcome.InsertFirstMessage}, nil
+	return CreateThreadResult{Thread: fromGetThreadWithNamesByIDRow(row), Created: created}, nil
+}
+
+// AddCoacheeMessage is this package's entry point for other domains that need
+// to reach a coach's inbox as part of their own write. It runs inside the
+// caller's transaction, so the caller's row and the message commit together or
+// not at all, while the thread rules stay here.
+func (r *Repository) AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error {
+	_, _, err := r.addCoacheeMessage(ctx, tx, coachUserID, coacheeUserID, text)
+	return err
+}
+
+// addCoacheeMessage finds or creates the pair's single thread and appends text
+// to it. UNIQUE (coach_user_id, coachee_user_id) is what prevents a forked
+// thread: a concurrent first message blocks on the insert until the other
+// transaction commits, then falls through to appending.
+func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) (threadID uuid.UUID, created bool, err error) {
+	if coachUserID == coacheeUserID {
+		return uuid.UUID{}, false, apierror.Validation("you cannot contact yourself")
+	}
+
+	qtx := r.q.WithTx(tx)
+
+	threadID, err = qtx.InsertThreadIfNotExists(ctx, sqlcgen.InsertThreadIfNotExistsParams{
+		CoachUserID:   coachUserID,
+		CoacheeUserID: coacheeUserID,
+	})
+	created = err == nil
+	if errors.Is(err, pgx.ErrNoRows) {
+		threadID, err = qtx.GetThreadIDByCoachAndCoachee(ctx, sqlcgen.GetThreadIDByCoachAndCoacheeParams{
+			CoachUserID:   coachUserID,
+			CoacheeUserID: coacheeUserID,
+		})
+	}
+	if err != nil {
+		return uuid.UUID{}, false, fmt.Errorf("find or create thread: %w", err)
+	}
+
+	if _, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
+		ThreadID:      threadID,
+		SenderIsCoach: false,
+		Text:          text,
+	}); err != nil {
+		return uuid.UUID{}, false, fmt.Errorf("insert message: %w", err)
+	}
+	if err := qtx.UpdateThreadAfterOutreach(ctx, sqlcgen.UpdateThreadAfterOutreachParams{
+		ID:                 threadID,
+		LastMessagePreview: truncatePreview(text),
+	}); err != nil {
+		return uuid.UUID{}, false, fmt.Errorf("update thread: %w", err)
+	}
+	return threadID, created, nil
 }

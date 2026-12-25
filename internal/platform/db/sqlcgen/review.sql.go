@@ -34,45 +34,33 @@ func (q *Queries) CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID
 	return count, err
 }
 
-const createReview = `-- name: CreateReview :one
-INSERT INTO reviews (coach_user_id, coachee_user_id, coachee_name, rating, comment)
-VALUES ($1, $2, $3, $4, $5)
-RETURNING id, coach_user_id, coachee_user_id, coachee_name, rating, comment, created_at
+const hasThreadWithCoach = `-- name: HasThreadWithCoach :one
+SELECT EXISTS(
+    SELECT 1 FROM threads WHERE coach_user_id = $1 AND coachee_user_id = $2
+) AS has_thread
 `
 
-type CreateReviewParams struct {
-	CoachUserID   uuid.UUID   `json:"coach_user_id"`
-	CoacheeUserID pgtype.UUID `json:"coachee_user_id"`
-	CoacheeName   string      `json:"coachee_name"`
-	Rating        int32       `json:"rating"`
-	Comment       string      `json:"comment"`
+type HasThreadWithCoachParams struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
 }
 
-func (q *Queries) CreateReview(ctx context.Context, arg CreateReviewParams) (Review, error) {
-	row := q.db.QueryRow(ctx, createReview,
-		arg.CoachUserID,
-		arg.CoacheeUserID,
-		arg.CoacheeName,
-		arg.Rating,
-		arg.Comment,
-	)
-	var i Review
-	err := row.Scan(
-		&i.ID,
-		&i.CoachUserID,
-		&i.CoacheeUserID,
-		&i.CoacheeName,
-		&i.Rating,
-		&i.Comment,
-		&i.CreatedAt,
-	)
-	return i, err
+// Read-only look at internal/messaging's table: a conversation is what makes
+// a coachee eligible to review a coach.
+func (q *Queries) HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoachParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasThreadWithCoach, arg.CoachUserID, arg.CoacheeUserID)
+	var has_thread bool
+	err := row.Scan(&has_thread)
+	return has_thread, err
 }
 
 const listReviewsByCoach = `-- name: ListReviewsByCoach :many
-SELECT id, coach_user_id, coachee_user_id, coachee_name, rating, comment, created_at FROM reviews
-WHERE coach_user_id = $1
-ORDER BY created_at DESC
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+       COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
+FROM reviews r
+LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
+WHERE r.coach_user_id = $1
+ORDER BY r.created_at DESC
 LIMIT $2 OFFSET $3
 `
 
@@ -82,23 +70,31 @@ type ListReviewsByCoachParams struct {
 	Offset      int32     `json:"offset"`
 }
 
-func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]Review, error) {
+type ListReviewsByCoachRow struct {
+	ID          uuid.UUID          `json:"id"`
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	Rating      int32              `json:"rating"`
+	Comment     string             `json:"comment"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CoacheeName string             `json:"coachee_name"`
+}
+
+func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]ListReviewsByCoachRow, error) {
 	rows, err := q.db.Query(ctx, listReviewsByCoach, arg.CoachUserID, arg.Limit, arg.Offset)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []Review
+	var items []ListReviewsByCoachRow
 	for rows.Next() {
-		var i Review
+		var i ListReviewsByCoachRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.CoachUserID,
-			&i.CoacheeUserID,
-			&i.CoacheeName,
 			&i.Rating,
 			&i.Comment,
 			&i.CreatedAt,
+			&i.CoacheeName,
 		); err != nil {
 			return nil, err
 		}
@@ -108,4 +104,65 @@ func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoach
 		return nil, err
 	}
 	return items, nil
+}
+
+const upsertReview = `-- name: UpsertReview :one
+INSERT INTO reviews (coach_user_id, coachee_user_id, coachee_name, rating, comment)
+VALUES (
+    $1,
+    $2,
+    COALESCE(
+        (SELECT NULLIF(btrim(cop.name), '') FROM coachee_profiles cop WHERE cop.user_id = $2),
+        'Learner'
+    ),
+    $3,
+    $4
+)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE
+SET coachee_name = EXCLUDED.coachee_name,
+    rating = EXCLUDED.rating,
+    comment = EXCLUDED.comment
+RETURNING id, coach_user_id, coachee_name, rating, comment, created_at, (xmax = 0)::boolean AS created
+`
+
+type UpsertReviewParams struct {
+	CoachUserID   uuid.UUID   `json:"coach_user_id"`
+	CoacheeUserID pgtype.UUID `json:"coachee_user_id"`
+	Rating        int32       `json:"rating"`
+	Comment       string      `json:"comment"`
+}
+
+type UpsertReviewRow struct {
+	ID          uuid.UUID          `json:"id"`
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	CoacheeName string             `json:"coachee_name"`
+	Rating      int32              `json:"rating"`
+	Comment     string             `json:"comment"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	Created     bool               `json:"created"`
+}
+
+// One review per coachee per coach: submitting again edits the existing one.
+// coachee_name is a snapshot of the profile name, used only once the account
+// behind the review is gone (reads prefer the live name, see below).
+// "created" is true only when this call inserted the row (xmax is 0 on a
+// freshly inserted tuple, non-zero on one rewritten by DO UPDATE).
+func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) (UpsertReviewRow, error) {
+	row := q.db.QueryRow(ctx, upsertReview,
+		arg.CoachUserID,
+		arg.CoacheeUserID,
+		arg.Rating,
+		arg.Comment,
+	)
+	var i UpsertReviewRow
+	err := row.Scan(
+		&i.ID,
+		&i.CoachUserID,
+		&i.CoacheeName,
+		&i.Rating,
+		&i.Comment,
+		&i.CreatedAt,
+		&i.Created,
+	)
+	return i, err
 }

@@ -1,7 +1,6 @@
 package messaging
 
 import (
-	"net/http"
 	"testing"
 
 	"github.com/google/uuid"
@@ -67,51 +66,6 @@ func TestParticipantRole_SameIDForBothSides(t *testing.T) {
 	isCoach, ok := participantRole(sameID, sameID, sameID)
 	if !ok || !isCoach {
 		t.Fatalf("expected (isCoach=true, ok=true) when callerID matches both slots, got (%v, %v)", isCoach, ok)
-	}
-}
-
-// --- decideCreateThreadOutcome: the idempotent-createThread branch decision.
-// A bug here means either dropping a caller's firstMessage on a genuine
-// create, or duplicating it on every retry of an idempotent request — both
-// are data-integrity bugs the guide (§8) explicitly calls out as needing to
-// be handled correctly ("idempotency conflicts should not be errors, return
-// the existing resource"). ---
-
-func TestDecideCreateThreadOutcome_NewRow(t *testing.T) {
-	outcome := decideCreateThreadOutcome(true)
-
-	if !outcome.InsertFirstMessage {
-		t.Error("a genuinely new thread must insert the caller's firstMessage")
-	}
-	if outcome.StatusCode != http.StatusCreated {
-		t.Errorf("a genuinely new thread must report 201 Created, got %d", outcome.StatusCode)
-	}
-}
-
-func TestDecideCreateThreadOutcome_ConflictReturnsExisting(t *testing.T) {
-	outcome := decideCreateThreadOutcome(false)
-
-	if outcome.InsertFirstMessage {
-		t.Error("a conflicting (already-existing) thread must NOT insert firstMessage again " +
-			"-- doing so would duplicate the first message on every retry of the same idempotent POST /threads call")
-	}
-	if outcome.StatusCode != http.StatusOK {
-		t.Errorf("an existing thread returned on conflict must report 200 OK (not an error, per guide §8), got %d", outcome.StatusCode)
-	}
-}
-
-// Replaying the same idempotent create-thread call N times must only ever
-// insert the first message on the very first call.
-func TestDecideCreateThreadOutcome_RepeatedReplaysNeverReinsert(t *testing.T) {
-	results := []bool{true, false, false, false} // 1st call creates it, rest are replays
-	insertCount := 0
-	for _, insertedNewRow := range results {
-		if decideCreateThreadOutcome(insertedNewRow).InsertFirstMessage {
-			insertCount++
-		}
-	}
-	if insertCount != 1 {
-		t.Fatalf("expected exactly 1 first-message insert across %d replayed create-thread calls, got %d", len(results), insertCount)
 	}
 }
 

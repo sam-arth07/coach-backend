@@ -97,6 +97,16 @@ type Review struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type ReviewsSuperseded struct {
+	ID            uuid.UUID          `json:"id"`
+	CoachUserID   uuid.UUID          `json:"coach_user_id"`
+	CoacheeUserID pgtype.UUID        `json:"coachee_user_id"`
+	CoacheeName   string             `json:"coachee_name"`
+	Rating        int32              `json:"rating"`
+	Comment       string             `json:"comment"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type SessionDay struct {
 	CoachUserID uuid.UUID `json:"coach_user_id"`
 	DayOfWeek   string    `json:"day_of_week"`

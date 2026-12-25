@@ -1,10 +1,6 @@
 package messaging
 
-import (
-	"net/http"
-
-	"github.com/google/uuid"
-)
+import "github.com/google/uuid"
 
 // previewMaxLen bounds threads.last_message_preview — see the guide §5.7's
 // "sensible truncation" note for POST /threads/{id}/messages.
@@ -67,41 +63,4 @@ func unreadFlagsAfterMessage(senderIsCoach bool) (unreadByCoach, unreadByCoachee
 		return false, true
 	}
 	return true, false
-}
-
-// createThreadOutcome is the branch decision of the idempotent create-thread
-// flow (POST /threads, guide §5.7 + §8). It's kept as a pure function of "did
-// INSERT ... ON CONFLICT (coach_user_id, coachee_user_id) DO NOTHING actually
-// insert a new row" specifically so the two branches can be unit tested
-// without a database.
-//
-// Getting this wrong in either direction is a data-integrity bug, not a
-// cosmetic one:
-//   - reporting a conflict as "created" would silently drop the caller's
-//     firstMessage (repository.go only inserts it when InsertFirstMessage is
-//     true) and would attempt to fetch a thread by an id that was never
-//     assigned.
-//   - reporting a genuine insert as "conflict" would leave a brand-new
-//     thread with no first message and a stale (empty) preview/timestamp.
-//   - inserting the first message on *every* replay (rather than gating on
-//     this) would duplicate it each time the client retries the same
-//     idempotent POST /threads call — exactly the bug the guide's §8
-//     "idempotency conflicts should not be errors" note is warning against.
-type createThreadOutcome struct {
-	// InsertFirstMessage is true only for a genuinely new row. On conflict
-	// (the thread already existed), the caller's firstMessage must NOT be
-	// inserted — it was already recorded by whichever call created the
-	// thread originally.
-	InsertFirstMessage bool
-	// StatusCode is 201 for a genuinely new thread, 200 for "here's the one
-	// that already existed" — both are success responses; per guide §8,
-	// idempotency conflicts are not errors.
-	StatusCode int
-}
-
-func decideCreateThreadOutcome(insertedNewRow bool) createThreadOutcome {
-	if insertedNewRow {
-		return createThreadOutcome{InsertFirstMessage: true, StatusCode: http.StatusCreated}
-	}
-	return createThreadOutcome{InsertFirstMessage: false, StatusCode: http.StatusOK}
 }

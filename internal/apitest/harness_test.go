@@ -1,0 +1,229 @@
+// Package apitest drives the real router over HTTP against a real Postgres,
+// with real (locally signed) Clerk session tokens. It covers the flows that
+// cross domain packages, which per-package tests with fakes cannot see.
+package apitest
+
+import (
+	"bytes"
+	"context"
+	"crypto"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/sha256"
+	"encoding/base64"
+	"encoding/json"
+	"fmt"
+	"log"
+	"math/big"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"testing"
+	"time"
+
+	"github.com/clerk/clerk-sdk-go/v2"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"coach-backend/internal/auth"
+	"coach-backend/internal/coach"
+	"coach-backend/internal/coachee"
+	"coach-backend/internal/interest"
+	"coach-backend/internal/messaging"
+	"coach-backend/internal/platform/db/dbtest"
+	"coach-backend/internal/platform/httpserver"
+	"coach-backend/internal/review"
+)
+
+const signingKeyID = "test-key"
+
+var signingKey *rsa.PrivateKey
+
+// TestMain points the Clerk SDK at a local JWKS endpoint, so the production
+// auth middleware runs unmodified.
+func TestMain(m *testing.M) {
+	var err error
+	if signingKey, err = rsa.GenerateKey(rand.Reader, 2048); err != nil {
+		log.Fatal(err)
+	}
+	jwks := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(map[string]any{"keys": []map[string]string{{
+			"kty": "RSA", "use": "sig", "alg": "RS256", "kid": signingKeyID,
+			"n": b64(signingKey.N.Bytes()), "e": b64(big.NewInt(int64(signingKey.E)).Bytes()),
+		}}})
+	}))
+	clerk.SetBackend(clerk.NewBackend(&clerk.BackendConfig{URL: &jwks.URL, Key: clerk.String("sk_test_local")}))
+
+	code := m.Run()
+	jwks.Close()
+	os.Exit(code)
+}
+
+func b64(b []byte) string { return base64.RawURLEncoding.EncodeToString(b) }
+
+func sessionToken(t *testing.T, clerkUserID string) string {
+	t.Helper()
+	header, _ := json.Marshal(map[string]string{"alg": "RS256", "typ": "JWT", "kid": signingKeyID})
+	now := time.Now()
+	claims, _ := json.Marshal(map[string]any{
+		"iss": "https://clerk.test", "sub": clerkUserID, "sid": "sess_test",
+		"iat": now.Add(-time.Minute).Unix(), "nbf": now.Add(-time.Minute).Unix(), "exp": now.Add(time.Hour).Unix(),
+	})
+	unsigned := b64(header) + "." + b64(claims)
+	digest := sha256.Sum256([]byte(unsigned))
+	sig, err := rsa.SignPKCS1v15(rand.Reader, signingKey, crypto.SHA256, digest[:])
+	if err != nil {
+		t.Fatal(err)
+	}
+	return unsigned + "." + b64(sig)
+}
+
+type api struct {
+	t       *testing.T
+	pool    *pgxpool.Pool
+	handler http.Handler
+}
+
+func newAPI(t *testing.T) *api {
+	t.Helper()
+	t.Parallel()
+	pool := dbtest.New(t)
+	authRepo := auth.NewRepository(pool)
+	messagingRepo := messaging.NewRepository(pool)
+	if _, err := pool.Exec(context.Background(), `INSERT INTO categories (id, name) VALUES ('music', 'Music')`); err != nil {
+		t.Fatal(err)
+	}
+	return &api{t: t, pool: pool, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
+		auth.NewHandler(authRepo),
+		coach.NewHandler(coach.NewRepository(pool), authRepo),
+		coachee.NewHandler(coachee.NewRepository(pool), authRepo),
+		interest.NewHandler(interest.NewRepository(pool, messagingRepo), authRepo),
+		review.NewHandler(review.NewRepository(pool), authRepo),
+		messaging.NewHandler(messagingRepo, authRepo),
+	)}
+}
+
+// user is a signed-in caller. A nil *user makes an anonymous request.
+type user struct {
+	id    uuid.UUID
+	token string
+}
+
+type obj = map[string]any
+
+func (a *api) newUser(roles ...string) *user {
+	a.t.Helper()
+	clerkID := "user_" + uuid.NewString()
+	var id uuid.UUID
+	if err := a.pool.QueryRow(context.Background(),
+		`INSERT INTO users (clerk_user_id, phone_number) VALUES ($1, $1) RETURNING id`, clerkID).Scan(&id); err != nil {
+		a.t.Fatal(err)
+	}
+	u := &user{id: id, token: sessionToken(a.t, clerkID)}
+	for _, role := range roles {
+		a.do(u, "POST", "/me/role", obj{"role": role}, http.StatusOK, nil)
+	}
+	return u
+}
+
+func (a *api) newLearner(name string) *user {
+	a.t.Helper()
+	u := a.newUser("COACHEE")
+	a.do(u, "PUT", "/me/coachee-profile", obj{"name": name, "location": "Gurugram"}, http.StatusOK, nil)
+	return u
+}
+
+// profileBody is what the app's PUT /me/coach-profile sends for a filled-in form.
+func profileBody() obj {
+	return obj{
+		"name": "Asha", "photoDone": true, "photoRef": nil, "galleryRefs": []string{},
+		"bio": "Guitar teacher", "categoryIds": []string{"music"}, "subcategory": "Guitar",
+		"deliveryMode": "BOTH", "location": "Sector 57, Gurugram",
+		"experienceYears": 5, "pricePerSession": 800, "availabilitySet": true,
+		"packages": []any{}, "sessionDays": []string{"MONDAY"},
+		"audienceTypes": []string{"ADULTS"}, "batchTypes": []string{"ONE_ON_ONE"},
+		"certifications": []any{}, "verificationStatus": "NONE",
+	}
+}
+
+func (a *api) newCoach(extraRoles ...string) *user {
+	a.t.Helper()
+	u := a.newUser(append([]string{"COACH"}, extraRoles...)...)
+	a.do(u, "PUT", "/me/coach-profile", profileBody(), http.StatusOK, nil)
+	return u
+}
+
+func (a *api) request(u *user, method, path string, body any) *httptest.ResponseRecorder {
+	var buf bytes.Buffer
+	if body != nil {
+		_ = json.NewEncoder(&buf).Encode(body)
+	}
+	req := httptest.NewRequest(method, path, &buf)
+	if u != nil {
+		req.Header.Set("Authorization", "Bearer "+u.token)
+	}
+	w := httptest.NewRecorder()
+	a.handler.ServeHTTP(w, req)
+	return w
+}
+
+// do makes a request, requires wantStatus, and decodes the response into out.
+func (a *api) do(u *user, method, path string, body any, wantStatus int, out any) {
+	a.t.Helper()
+	w := a.request(u, method, path, body)
+	if w.Code != wantStatus {
+		a.t.Fatalf("%s %s: status = %d, want %d; body = %s", method, path, w.Code, wantStatus, w.Body)
+	}
+	if out != nil {
+		if err := json.Unmarshal(w.Body.Bytes(), out); err != nil {
+			a.t.Fatalf("%s %s: decode %s: %v", method, path, w.Body, err)
+		}
+	}
+}
+
+type page[T any] struct {
+	Items []T `json:"items"`
+	Total int `json:"total"`
+}
+
+func (a *api) threads(u *user, as string) []messaging.QueryThread {
+	a.t.Helper()
+	var p page[messaging.QueryThread]
+	a.do(u, "GET", "/me/threads?as="+as, nil, http.StatusOK, &p)
+	return p.Items
+}
+
+func (a *api) messages(u *user, threadID string) []string {
+	a.t.Helper()
+	var msgs []messaging.QueryMessage
+	a.do(u, "GET", "/threads/"+threadID+"/messages", nil, http.StatusOK, &msgs)
+	texts := make([]string, len(msgs))
+	for i, m := range msgs {
+		texts[i] = m.Text
+	}
+	return texts
+}
+
+func (a *api) reviews(coach *user) []review.Review {
+	a.t.Helper()
+	var p page[review.Review]
+	a.do(nil, "GET", fmt.Sprintf("/coaches/%s/reviews", coach.id), nil, http.StatusOK, &p)
+	if p.Total != len(p.Items) {
+		a.t.Fatalf("reviews total = %d, but %d items", p.Total, len(p.Items))
+	}
+	return p.Items
+}
+
+func (a *api) count(table string) int {
+	a.t.Helper()
+	var n int
+	if err := a.pool.QueryRow(context.Background(), "SELECT count(*) FROM "+table).Scan(&n); err != nil {
+		a.t.Fatal(err)
+	}
+	return n
+}
+
+func interestBody(coach *user, message string) obj {
+	return obj{"coachId": coach.id, "coachName": "Asha", "serviceName": "Guitar", "message": message, "consentGiven": true}
+}

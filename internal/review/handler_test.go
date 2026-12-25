@@ -21,10 +21,9 @@ type fakeStore struct {
 	coachExists    bool
 	coachExistsErr error
 
-	createReviewErr error
-	createCalled    bool
+	saveCalled bool
 
-	listRows []sqlcgen.Review
+	listRows []sqlcgen.ListReviewsByCoachRow
 	total    int64
 }
 
@@ -32,21 +31,16 @@ func (f *fakeStore) CoachExists(ctx context.Context, coachUserID uuid.UUID) (boo
 	return f.coachExists, f.coachExistsErr
 }
 
-func (f *fakeStore) CreateReview(ctx context.Context, arg sqlcgen.CreateReviewParams) (sqlcgen.Review, error) {
-	f.createCalled = true
-	if f.createReviewErr != nil {
-		return sqlcgen.Review{}, f.createReviewErr
-	}
-	return sqlcgen.Review{
-		ID:          uuid.New(),
-		CoachUserID: arg.CoachUserID,
-		CoacheeName: arg.CoacheeName,
-		Rating:      arg.Rating,
-		Comment:     arg.Comment,
-	}, nil
+func (f *fakeStore) HasContacted(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (bool, error) {
+	return true, nil
 }
 
-func (f *fakeStore) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.Review, error) {
+func (f *fakeStore) SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewParams) (sqlcgen.UpsertReviewRow, error) {
+	f.saveCalled = true
+	return sqlcgen.UpsertReviewRow{ID: uuid.New(), CoachUserID: arg.CoachUserID, Rating: arg.Rating, Comment: arg.Comment, Created: true}, nil
+}
+
+func (f *fakeStore) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error) {
 	return f.listRows, nil
 }
 
@@ -96,9 +90,8 @@ func TestCreateReview_RatingOutOfRange(t *testing.T) {
 			h := &Handler{repo: store}
 
 			req := requestWithCoachID(http.MethodPost, uuid.NewString(), createReviewRequest{
-				CoacheeName: "Jane",
-				Rating:      tt.rating,
-				Comment:     "great coach",
+				Rating:  tt.rating,
+				Comment: "great coach",
 			})
 			w := httptest.NewRecorder()
 
@@ -111,8 +104,8 @@ func TestCreateReview_RatingOutOfRange(t *testing.T) {
 			if got.Code != "VALIDATION_ERROR" {
 				t.Errorf("code = %q, want VALIDATION_ERROR", got.Code)
 			}
-			if store.createCalled {
-				t.Error("CreateReview should not be called when rating validation fails")
+			if store.saveCalled {
+				t.Error("SaveReview should not be called when rating validation fails")
 			}
 		})
 	}
@@ -128,9 +121,8 @@ func TestCreateReview_ValidRatingBoundaries(t *testing.T) {
 		h := &Handler{repo: store}
 
 		req := requestWithCoachID(http.MethodPost, uuid.NewString(), createReviewRequest{
-			CoacheeName: "Jane",
-			Rating:      rating,
-			Comment:     "great coach",
+			Rating:  rating,
+			Comment: "great coach",
 		})
 		w := httptest.NewRecorder()
 
@@ -148,9 +140,8 @@ func TestCreateReview_CoachNotFound(t *testing.T) {
 	h := &Handler{repo: store}
 
 	req := requestWithCoachID(http.MethodPost, uuid.NewString(), createReviewRequest{
-		CoacheeName: "Jane",
-		Rating:      4,
-		Comment:     "great coach",
+		Rating:  4,
+		Comment: "great coach",
 	})
 	w := httptest.NewRecorder()
 
@@ -163,8 +154,8 @@ func TestCreateReview_CoachNotFound(t *testing.T) {
 	if got.Code != "NOT_FOUND" {
 		t.Errorf("code = %q, want NOT_FOUND", got.Code)
 	}
-	if store.createCalled {
-		t.Error("CreateReview should not be called when the coach doesn't exist")
+	if store.saveCalled {
+		t.Error("SaveReview should not be called when the coach doesn't exist")
 	}
 }
 
@@ -173,9 +164,8 @@ func TestCreateReview_MalformedCoachID(t *testing.T) {
 	h := &Handler{repo: store}
 
 	req := requestWithCoachID(http.MethodPost, "not-a-uuid", createReviewRequest{
-		CoacheeName: "Jane",
-		Rating:      4,
-		Comment:     "great coach",
+		Rating:  4,
+		Comment: "great coach",
 	})
 	w := httptest.NewRecorder()
 
@@ -222,7 +212,7 @@ func TestListReviews_Success(t *testing.T) {
 	coachID := uuid.New()
 	store := &fakeStore{
 		coachExists: true,
-		listRows: []sqlcgen.Review{
+		listRows: []sqlcgen.ListReviewsByCoachRow{
 			{ID: uuid.New(), CoachUserID: coachID, CoacheeName: "Jane", Rating: 5, Comment: "great"},
 		},
 		total: 1,
