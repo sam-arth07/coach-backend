@@ -9,8 +9,6 @@ name: Claude review
 on:
   pull_request:
     types: [opened, synchronize, reopened, ready_for_review, closed]
-  schedule:
-    - cron: "17 * * * *" # looks for bots' pull requests that have no review yet
   workflow_dispatch:
     inputs:
       pr:
@@ -29,7 +27,8 @@ env:
 
 jobs:
   review:
-    # GitHub gives fork pull requests no secrets. Those by bots come through the bots job.
+    # GitHub gives fork pull requests no secrets. Those by bots come
+    # through claude-review-bots.yml.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.action != 'closed' &&
@@ -78,7 +77,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
-          allowed_bots: github-actions[bot] # the bots job below starts reviews as this user
+          allowed_bots: github-actions[bot] # claude-review-bots.yml starts reviews as this user
           plugin_marketplaces: https://github.com/anthropics/knowledge-work-plugins.git
           plugins: engineering@knowledge-work-plugins
           prompt: |
@@ -105,26 +104,6 @@ jobs:
         run: |
           gh api "repos/$GITHUB_REPOSITORY/statuses/$HEAD_SHA" -f state=error -f context="Claude review" \
             -f description="The review did not finish" -f target_url="$RUN_URL"
-
-  bots:
-    # A bot's pull request may update an action that this workflow uses, and its own runs would
-    # execute that version with the token. Reviews started from here run the workflow on the
-    # default branch, so the pull request is only ever read.
-    if: github.event_name == 'schedule'
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write # starts the review
-      contents: read
-      pull-requests: read
-      statuses: read
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - name: Start missing reviews
-        if: env.HAS_CLAUDE_TOKEN == 'true'
-        run: python3 .github/claude-review/review.py start-bot-reviews
 
   learn:
     if: >-
