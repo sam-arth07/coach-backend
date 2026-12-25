@@ -86,7 +86,8 @@ dev data isn't touched. Without `TEST_DATABASE_URL` they are skipped and only th
 
 ## Hosted setup
 
-One hosted environment for now, `coach-api-preprod`, deployed from `master` once its checks pass.
+One hosted environment for now, `coach-backend` on Render, deployed from `master` and
+served at https://coach-backend-trin.onrender.com.
 Prod is the same setup again when there are real users: its own Neon project and Clerk
 production keys, and a second service in `render.yaml`. Nothing here costs money at this scale.
 
@@ -122,9 +123,10 @@ With `S3_BUCKET` blank, the hosted API runs normally but answers photo uploads w
 
 ### 3. API (Render)
 
-In Render, **New > Blueprint**, connect this repo and choose `master`. It reads `render.yaml` and
-asks for the secrets marked `sync: false`. It only asks when the service is first created; change
-them later under the service's **Environment**. Never commit them.
+The current service was created by hand with the settings in `render.yaml`; its secrets are under the
+service's **Environment**. To build another one, use **New > Blueprint**, connect this repo and choose
+`master`. It reads `render.yaml` and asks for the secrets marked `sync: false`, but only when the
+service is first created. Never commit them.
 
 The free instance sleeps after 15 minutes idle, and the next request then takes about a minute.
 When real traffic shows up, pick a paid instance in `render.yaml`; no code change needed.
@@ -133,7 +135,7 @@ When real traffic shows up, pick a paid instance in `render.yaml`; no code chang
 
 Coach verification (guide §9 — manual/admin-set, no self-serve flow) is gated by a shared
 secret, not a full admin-user system (deliberately minimal for v1). `ADMIN_API_KEY` is any long
-random value; Render generates one, shown under the service's **Environment**.
+random value, set under the service's **Environment**.
 
 ```
 curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
