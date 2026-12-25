@@ -213,28 +213,46 @@ func (r *Repository) CoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 
 // SendMessage adds a message to an existing thread. senderIsCoach must already
 // have been derived via participantRole from the caller's session, never taken
-// from the request body.
-func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, text string) (sqlcgen.Message, error) {
+// from the request body. If the sender already used requestID in this thread,
+// it returns that earlier message with created false.
+func (r *Repository) SendMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (msg sqlcgen.Message, created bool, err error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return sqlcgen.Message{}, fmt.Errorf("begin tx: %w", err)
+		return sqlcgen.Message{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx)
 
-	msg, err := appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text)
+	msg, err = appendMessage(ctx, r.q.WithTx(tx), threadID, senderIsCoach, text, requestID)
+	if errors.Is(err, errAlreadySent) {
+		// Undo the thread's new preview and unread flag along with it.
+		if err := tx.Rollback(ctx); err != nil {
+			return sqlcgen.Message{}, false, fmt.Errorf("rollback tx: %w", err)
+		}
+		msg, err = r.q.GetMessageByRequestID(ctx, sqlcgen.GetMessageByRequestIDParams{
+			ThreadID: threadID, SenderIsCoach: senderIsCoach, RequestID: requestID,
+		})
+		if err != nil {
+			return sqlcgen.Message{}, false, fmt.Errorf("get message by request id: %w", err)
+		}
+		return msg, false, nil
+	}
 	if err != nil {
-		return sqlcgen.Message{}, err
+		return sqlcgen.Message{}, false, err
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return sqlcgen.Message{}, fmt.Errorf("commit tx: %w", err)
+		return sqlcgen.Message{}, false, fmt.Errorf("commit tx: %w", err)
 	}
-	return msg, nil
+	return msg, true, nil
 }
+
+// errAlreadySent is appendMessage's answer to a request id it has seen before.
+// The caller must roll back.
+var errAlreadySent = errors.New("message was already sent")
 
 // appendMessage is the only way a message gets into a thread. qtx must be in a
 // transaction: updating the thread first is what keeps messages in order, see
 // MarkThreadMessaged in the queries.
-func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string) (sqlcgen.Message, error) {
+func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (sqlcgen.Message, error) {
 	if err := qtx.MarkThreadMessaged(ctx, sqlcgen.MarkThreadMessagedParams{
 		ID:            threadID,
 		Preview:       truncatePreview(text),
@@ -246,7 +264,11 @@ func appendMessage(ctx context.Context, qtx *sqlcgen.Queries, threadID uuid.UUID
 		ThreadID:      threadID,
 		SenderIsCoach: senderIsCoach,
 		Text:          text,
+		RequestID:     requestID,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return sqlcgen.Message{}, errAlreadySent
+	}
 	if err != nil {
 		return sqlcgen.Message{}, fmt.Errorf("insert message: %w", err)
 	}
@@ -342,7 +364,7 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 		}
 	}
 
-	if _, err := appendMessage(ctx, qtx, threadID, false, text); err != nil {
+	if _, err := appendMessage(ctx, qtx, threadID, false, text, pgtype.UUID{}); err != nil {
 		return uuid.UUID{}, false, err
 	}
 	return threadID, created, nil

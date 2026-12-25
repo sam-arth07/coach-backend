@@ -36,10 +36,10 @@ func (f *fakeRepo) CoachExists(ctx context.Context, coachID uuid.UUID) (bool, er
 	return f.coachExists, nil
 }
 
-func (f *fakeRepo) CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool) (sqlcgen.Interest, error) {
+func (f *fakeRepo) CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool, _ *uuid.UUID) (sqlcgen.Interest, bool, error) {
 	f.createCalls++
 	if f.createErr != nil {
-		return sqlcgen.Interest{}, f.createErr
+		return sqlcgen.Interest{}, false, f.createErr
 	}
 	row := sqlcgen.Interest{
 		ID:            uuid.New(),
@@ -51,7 +51,7 @@ func (f *fakeRepo) CreateInterest(ctx context.Context, coachID, coacheeID uuid.U
 		CreatedAt:     pgtype.Timestamptz{Time: time.UnixMilli(1_700_000_000_000), Valid: true},
 	}
 	f.created = &row
-	return row, nil
+	return row, true, nil
 }
 
 func coachee(id uuid.UUID) auth.User {

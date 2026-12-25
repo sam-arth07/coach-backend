@@ -34,6 +34,42 @@ func (q *Queries) CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID
 	return count, err
 }
 
+const getReviewByCoachee = `-- name: GetReviewByCoachee :one
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+       COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
+FROM reviews r
+LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
+WHERE r.coach_user_id = $1 AND r.coachee_user_id = $2
+`
+
+type GetReviewByCoacheeParams struct {
+	CoachUserID   uuid.UUID   `json:"coach_user_id"`
+	CoacheeUserID pgtype.UUID `json:"coachee_user_id"`
+}
+
+type GetReviewByCoacheeRow struct {
+	ID          uuid.UUID          `json:"id"`
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	Rating      int32              `json:"rating"`
+	Comment     string             `json:"comment"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	CoacheeName string             `json:"coachee_name"`
+}
+
+func (q *Queries) GetReviewByCoachee(ctx context.Context, arg GetReviewByCoacheeParams) (GetReviewByCoacheeRow, error) {
+	row := q.db.QueryRow(ctx, getReviewByCoachee, arg.CoachUserID, arg.CoacheeUserID)
+	var i GetReviewByCoacheeRow
+	err := row.Scan(
+		&i.ID,
+		&i.CoachUserID,
+		&i.Rating,
+		&i.Comment,
+		&i.CreatedAt,
+		&i.CoacheeName,
+	)
+	return i, err
+}
+
 const hasThreadWithCoach = `-- name: HasThreadWithCoach :one
 SELECT EXISTS(
     SELECT 1 FROM threads WHERE coach_user_id = $1 AND coachee_user_id = $2

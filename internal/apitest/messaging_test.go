@@ -196,3 +196,55 @@ func TestCoachThreadStats(t *testing.T) {
 	a.do(nil, "GET", "/me/threads/stats", nil, http.StatusUnauthorized, nil)
 	a.do(a.newLearner("Ravi"), "GET", "/me/threads/stats", nil, http.StatusForbidden, nil)
 }
+
+func TestRetriedMessageIsSentOnce(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	path := "/threads/" + th.ID + "/messages"
+	body := obj{"text": "Is Saturday free?", "requestId": uuid.NewString()}
+
+	var first, again messaging.QueryMessage
+	a.do(learner, "POST", path, body, http.StatusCreated, &first)
+	a.do(c, "GET", path, nil, http.StatusOK, nil)
+	a.send(c, th.ID, "Yes")
+	a.do(learner, "POST", path, body, http.StatusOK, &again)
+
+	if again != first {
+		t.Errorf("retry returned %+v, want %+v", again, first)
+	}
+	// The retry must not look like a new message in either inbox.
+	if inbox := a.threads(c, "coach"); inbox[0].Unread || inbox[0].LastMessagePreview != "Yes" {
+		t.Errorf("coach inbox after the retry = %+v", inbox)
+	}
+
+	// The coach's ids are their own.
+	a.do(c, "POST", path, body, http.StatusCreated, nil)
+	a.do(learner, "POST", path, obj{"text": "x", "requestId": "nope"}, http.StatusUnprocessableEntity, nil)
+}
+
+func TestRetriedInterestIsSentOnce(t *testing.T) {
+	a := newAPI(t)
+	c, other, learner := a.newCoach(), a.newCoach(), a.newLearner("Ravi")
+	body := interestBody(c, "hi")
+	body["requestId"] = uuid.NewString()
+
+	const n = 8
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Go(func() { codes[i] = a.request(learner, "POST", "/interests", body).Code })
+	}
+	wg.Wait()
+
+	slices.Sort(codes)
+	if codes[0] != http.StatusOK || codes[n-2] != http.StatusOK || codes[n-1] != http.StatusCreated {
+		t.Errorf("statuses = %v, want one 201 and the rest 200", codes)
+	}
+	if in, msg := a.count("interests"), a.count("messages"); in != 1 || msg != 1 {
+		t.Errorf("interests, messages = %d, %d; want 1, 1", in, msg)
+	}
+
+	body["coachId"] = other.id
+	a.do(learner, "POST", "/interests", body, http.StatusCreated, nil)
+}

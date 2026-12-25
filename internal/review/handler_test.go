@@ -40,6 +40,10 @@ func (f *fakeStore) SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewPara
 	return sqlcgen.UpsertReviewRow{ID: uuid.New(), CoachUserID: arg.CoachUserID, Rating: arg.Rating, Comment: arg.Comment, Created: true}, nil
 }
 
+func (f *fakeStore) GetReviewBy(context.Context, uuid.UUID, uuid.UUID) (*sqlcgen.GetReviewByCoacheeRow, error) {
+	return nil, nil
+}
+
 func (f *fakeStore) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error) {
 	return f.listRows, nil
 }

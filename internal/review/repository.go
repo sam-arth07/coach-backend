@@ -8,9 +8,12 @@ package review
 
 import (
 	"context"
+	"errors"
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coach-backend/internal/platform/db/sqlcgen"
@@ -55,6 +58,22 @@ func (r *Repository) SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewPar
 		return sqlcgen.UpsertReviewRow{}, fmt.Errorf("save review: %w", err)
 	}
 	return row, nil
+}
+
+// GetReviewBy returns the coachee's own review of a coach, or nil if they
+// haven't left one.
+func (r *Repository) GetReviewBy(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (*sqlcgen.GetReviewByCoacheeRow, error) {
+	row, err := r.q.GetReviewByCoachee(ctx, sqlcgen.GetReviewByCoacheeParams{
+		CoachUserID:   coachUserID,
+		CoacheeUserID: pgtype.UUID{Bytes: coacheeUserID, Valid: true},
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get own review: %w", err)
+	}
+	return &row, nil
 }
 
 func (r *Repository) ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error) {

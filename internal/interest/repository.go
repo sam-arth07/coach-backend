@@ -48,28 +48,48 @@ func (r *Repository) CoachExists(ctx context.Context, coachID uuid.UUID) (bool, 
 // in one transaction: a lead the coach can't see is worthless, and a message
 // with no lead behind it would lose the consent record. consentGiven is stored exactly as
 // given — never defaulted or dropped, it's a compliance field (guide §9).
-func (r *Repository) CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool) (sqlcgen.Interest, error) {
+//
+// If the coachee already used requestID with this coach, nothing is written and
+// the earlier lead comes back with created false.
+func (r *Repository) CreateInterest(ctx context.Context, coachID, coacheeID uuid.UUID, serviceName, message string, consentGiven bool, requestID *uuid.UUID) (row sqlcgen.Interest, created bool, err error) {
+	var reqID pgtype.UUID
+	if requestID != nil {
+		reqID = pgtype.UUID{Bytes: *requestID, Valid: true}
+	}
+	coachee := pgtype.UUID{Bytes: coacheeID, Valid: true}
+
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
-		return sqlcgen.Interest{}, fmt.Errorf("begin tx: %w", err)
+		return sqlcgen.Interest{}, false, fmt.Errorf("begin tx: %w", err)
 	}
 	defer tx.Rollback(ctx) // no-op once committed
 
-	row, err := r.q.WithTx(tx).CreateInterest(ctx, sqlcgen.CreateInterestParams{
+	qtx := r.q.WithTx(tx)
+	row, err = qtx.CreateInterest(ctx, sqlcgen.CreateInterestParams{
 		CoachUserID:   coachID,
-		CoacheeUserID: pgtype.UUID{Bytes: coacheeID, Valid: true},
+		CoacheeUserID: coachee,
 		ServiceName:   serviceName,
 		Message:       message,
 		ConsentGiven:  consentGiven,
+		RequestID:     reqID,
 	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		row, err = qtx.GetInterestByRequestID(ctx, sqlcgen.GetInterestByRequestIDParams{
+			CoacheeUserID: coachee, CoachUserID: coachID, RequestID: reqID,
+		})
+		if err != nil {
+			return sqlcgen.Interest{}, false, fmt.Errorf("get interest by request id: %w", err)
+		}
+		return row, false, nil
+	}
 	if err != nil {
-		return sqlcgen.Interest{}, fmt.Errorf("create interest: %w", err)
+		return sqlcgen.Interest{}, false, fmt.Errorf("create interest: %w", err)
 	}
 	if err := r.inbox.AddCoacheeMessage(ctx, tx, coachID, coacheeID, message); err != nil {
-		return sqlcgen.Interest{}, fmt.Errorf("deliver interest to inbox: %w", err)
+		return sqlcgen.Interest{}, false, fmt.Errorf("deliver interest to inbox: %w", err)
 	}
 	if err := tx.Commit(ctx); err != nil {
-		return sqlcgen.Interest{}, fmt.Errorf("commit tx: %w", err)
+		return sqlcgen.Interest{}, false, fmt.Errorf("commit tx: %w", err)
 	}
-	return row, nil
+	return row, true, nil
 }

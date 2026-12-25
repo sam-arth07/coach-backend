@@ -82,9 +82,14 @@ SELECT seq FROM messages WHERE thread_id = $1 AND id = $2;
 
 -- name: InsertMessage :one
 -- clock_timestamp(), not now(): the transaction may have waited for the lock.
-INSERT INTO messages (thread_id, sender_is_coach, text, sent_at)
-VALUES ($1, $2, $3, clock_timestamp())
+-- No row comes back for a request_id this sender already used in the thread.
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
+VALUES ($1, $2, $3, $4, clock_timestamp())
+ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
 RETURNING *;
+
+-- name: GetMessageByRequestID :one
+SELECT * FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3;
 
 -- name: HasCoachReply :one
 SELECT EXISTS(SELECT 1 FROM messages WHERE thread_id = $1 AND sender_is_coach = true) AS has_reply;

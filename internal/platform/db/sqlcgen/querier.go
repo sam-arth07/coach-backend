@@ -25,6 +25,7 @@ type Querier interface {
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
+	// No row comes back for a request_id the coachee already used with this coach.
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
 	DeleteCertifications(ctx context.Context, coachUserID uuid.UUID) error
 	// Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
@@ -78,7 +79,10 @@ type Querier interface {
 	// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
 	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
+	GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error)
+	GetMessageByRequestID(ctx context.Context, arg GetMessageByRequestIDParams) (Message, error)
 	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
+	GetReviewByCoachee(ctx context.Context, arg GetReviewByCoacheeParams) (GetReviewByCoacheeRow, error)
 	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
 	GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThreadIDByCoachAndCoacheeParams) (uuid.UUID, error)
 	GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (GetThreadWithNamesByIDRow, error)
@@ -92,6 +96,7 @@ type Querier interface {
 	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
 	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
 	// clock_timestamp(), not now(): the transaction may have waited for the lock.
+	// No row comes back for a request_id this sender already used in the thread.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error

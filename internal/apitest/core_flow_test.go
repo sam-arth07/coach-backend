@@ -13,6 +13,7 @@ import (
 	"coach-backend/internal/messaging"
 	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/dbtest"
+	"coach-backend/internal/review"
 )
 
 func TestSavedCoachProfileIsListed(t *testing.T) {
@@ -322,4 +323,29 @@ func TestReviewMigrationKeepsDuplicates(t *testing.T) {
 	if got := ratings(); !slices.Equal(got, []int32{1, 4, 5, 5}) {
 		t.Errorf("ratings after down = %v, want all four back", got)
 	}
+}
+
+func TestOwnReviewCanBeReadBack(t *testing.T) {
+	a := newAPI(t)
+	c, learner, other := a.newCoach(), a.newLearner("Ravi"), a.newLearner("Mira")
+	path := "/coaches/" + c.id.String() + "/reviews"
+	mine := func(u *user) *review.Review {
+		var got struct{ Review *review.Review }
+		a.do(u, "GET", path+"/mine", nil, http.StatusOK, &got)
+		return got.Review
+	}
+
+	if got := mine(learner); got != nil {
+		t.Errorf("before reviewing = %+v, want none", got)
+	}
+	a.do(learner, "POST", "/interests", interestBody(c, "hi"), http.StatusCreated, nil)
+	a.do(learner, "POST", path, obj{"rating": 4, "comment": "Patient"}, http.StatusCreated, nil)
+
+	if got := mine(learner); got == nil || got.Rating != 4 || got.Comment != "Patient" || got.CoacheeName != "Ravi" {
+		t.Errorf("own review = %+v", got)
+	}
+	if got := mine(other); got != nil {
+		t.Errorf("someone else's review came back: %+v", got)
+	}
+	a.do(nil, "GET", path+"/mine", nil, http.StatusUnauthorized, nil)
 }
