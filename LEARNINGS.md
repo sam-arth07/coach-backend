@@ -2,3 +2,6 @@
 
 What past pull requests taught the reviewer. Every review reads this list, and it is
 updated when a pull request closes. You can edit, add or delete lines by hand.
+
+- **L1** API writes (PUT handlers and upsert queries): when a change starts overwriting a column the endpoint used to leave alone, such as one that controls whether a coach is listed, an omitted JSON key must keep the stored value and only an explicit `null` or `""` clears it, so that a client unaware of the field cannot erase it. Fields that were already full-replace are meant to stay that way. (PR #1)
+- **L2** Request validation: treat a blank optional value, including an enum such as `deliveryMode`, like `null` before validating it, because the app sends unset fields as `null` or `""` (`encodeDefaults = true`) and a 422 on one of them rejects the whole save. (PR #1)
