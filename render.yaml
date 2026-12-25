@@ -1,13 +1,16 @@
 # Render Blueprint: https://render.com/docs/blueprint-spec
 #
-# The hosted test environment, deployed from master. The database and
-# photos are both on Neon, so nothing here needs a payment card. Render asks for the `sync: false` values when
-# it first creates the service; they never belong in this file. See README.md,
+# The hosted test environment, deployed from master. The database and photos
+# are both on Neon, so nothing here needs a payment card. The `sync: false`
+# values are entered in Render and never belong in this file. See README.md,
 # "Hosted setup".
+#
+# The running service was created by hand with these settings and isn't linked
+# to this file yet, so a change here must also be made in Render.
 
 services:
   - type: web
-    name: coach-api-preprod
+    name: coach-backend # served at https://coach-backend-trin.onrender.com
     runtime: docker
     dockerfilePath: ./Dockerfile
     branch: master
@@ -29,7 +32,7 @@ services:
       - key: S3_BUCKET
         value: coach-photos-preprod
       - key: S3_REGION
-        value: aws-ap-southeast-1
+        value: ap-southeast-1
       - key: S3_FORCE_PATH_STYLE
         value: "true" # the only style Neon supports
       - key: S3_ENDPOINT
