@@ -181,6 +181,9 @@ type Querier interface {
 	// Bookings of one coach go in one at a time. Two that overlap would otherwise
 	// wait for each other in the exclusion constraint, which ends in a deadlock error.
 	LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID) error
+	// One deletion at a time. Two people who share a session would otherwise cancel
+	// it for each other, and one of them would be refused.
+	LockDeletions(ctx context.Context) error
 	// Waits for messages and bookings that are being written for this person, which
 	// hold the row FOR KEY SHARE, and makes later ones wait and then see deleted_at.
 	LockUserForDeletion(ctx context.Context, id uuid.UUID) (string, error)

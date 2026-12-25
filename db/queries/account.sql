@@ -1,3 +1,8 @@
+-- name: LockDeletions :exec
+-- One deletion at a time. Two people who share a session would otherwise cancel
+-- it for each other, and one of them would be refused.
+SELECT pg_advisory_xact_lock(hashtext('account_deletion'));
+
 -- name: LockUserForDeletion :one
 -- Waits for messages and bookings that are being written for this person, which
 -- hold the row FOR KEY SHARE, and makes later ones wait and then see deleted_at.

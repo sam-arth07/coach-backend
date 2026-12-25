@@ -73,6 +73,9 @@ func (s *Service) erase(ctx context.Context, userID uuid.UUID, clerkUserID strin
 	}
 	defer tx.Rollback(ctx) // no-op once committed
 	q := s.q.WithTx(tx)
+	if err := q.LockDeletions(ctx); err != nil {
+		return fmt.Errorf("lock deletions: %w", err)
+	}
 	if _, err := q.LockUserForDeletion(ctx, userID); err != nil {
 		return fmt.Errorf("lock user: %w", err)
 	}

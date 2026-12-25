@@ -305,6 +305,25 @@ func TestDeletionWhileTheOtherSideCancels(t *testing.T) {
 	}
 }
 
+func TestBothSidesDeleteAtOnce(t *testing.T) {
+	a := newAPI(t)
+	for range 5 {
+		c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+		for _, slot := range a.slots(c)[:3] {
+			a.book(learner, c, slot)
+		}
+		var wg sync.WaitGroup
+		for _, u := range []*user{c, learner} {
+			wg.Go(func() {
+				if w := a.request(u, "DELETE", "/me", nil); w.Code != http.StatusNoContent {
+					t.Errorf("deletion: %d %s", w.Code, w.Body)
+				}
+			})
+		}
+		wg.Wait()
+	}
+}
+
 // Bookings, messages and both deletions at once: whatever wins, nobody is left
 // with a session with someone who is gone, and nothing deadlocks.
 func TestDeletionWhileOthersWrite(t *testing.T) {
