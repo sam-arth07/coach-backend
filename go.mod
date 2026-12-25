@@ -17,9 +17,11 @@ require (
 	github.com/google/uuid v1.6.0
 	github.com/jackc/pgx/v5 v5.13.0
 	github.com/robfig/cron/v3 v3.0.1
+	golang.org/x/oauth2 v0.38.0
 )
 
 require (
+	cloud.google.com/go/compute/metadata v0.9.0 // indirect
 	github.com/aws/aws-sdk-go-v2/aws/protocol/eventstream v1.8.1 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/configsources v1.5.19 // indirect
 	github.com/aws/aws-sdk-go-v2/internal/endpoints/v2 v2.8.19 // indirect

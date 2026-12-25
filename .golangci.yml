@@ -4,6 +4,7 @@ version: "2"
 linters:
   default: standard # errcheck, govet, ineffassign, staticcheck, unused
   enable:
+    - depguard # the rule for push/ below
     - bodyclose # unclosed HTTP response bodies
     - errorlint # err == X where errors.Is/As is needed (pgx wraps its errors)
     - gosec # common security mistakes
@@ -12,6 +13,13 @@ linters:
     - noctx # outbound HTTP and SQL calls without a context
     - unconvert
   settings:
+    depguard:
+      rules:
+        push-stays-reusable:
+          files: ["**/push/*.go", "!$test"]
+          deny:
+            - pkg: coach-backend
+              desc: push/ must work in any app, see push/README.md
     errcheck:
       exclude-functions:
         # Deferred clean-up. After a successful Commit, Rollback always returns

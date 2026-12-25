@@ -1,0 +1,96 @@
+// Package notification decides what Coach notifies people about and what it
+// says. Sending is the push package's job.
+package notification
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+
+	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+
+	"coach-backend/internal/auth"
+	"coach-backend/internal/messaging"
+	"coach-backend/internal/platform/apierror"
+	"coach-backend/push"
+)
+
+type Notifier struct {
+	push *push.Service
+}
+
+func NewNotifier(p *push.Service) *Notifier { return &Notifier{push: p} }
+
+// MessageAdded implements messaging.Notifier. Interests, bookings and
+// cancellations all arrive as a message, so this covers them too.
+//
+// The app opens the conversation from the data: "threadId", and "role", the
+// side the recipient is on in it, since one person can be both.
+func (n *Notifier) MessageAdded(ctx context.Context, tx pgx.Tx, t messaging.ThreadWithNames, senderIsCoach bool) error {
+	recipient, role, sender := t.CoachUserID, "COACH", t.CoacheeName
+	if senderIsCoach {
+		recipient, role, sender = t.CoacheeUserID, "COACHEE", t.CoachName
+	}
+	if sender == "" {
+		sender = "New message"
+	}
+	return n.push.Enqueue(ctx, tx, recipient.String(), push.Message{
+		Title:       sender,
+		Body:        t.LastMessagePreview,
+		CollapseKey: "thread-" + t.ID.String(),
+		Data:        map[string]string{"type": "message", "threadId": t.ID.String(), "role": role},
+	})
+}
+
+// EraseUser removes what is stored about a user, for account deletion.
+func (n *Notifier) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	return n.push.Forget(ctx, tx, userID.String())
+}
+
+type Handler struct {
+	push     *push.Service
+	authRepo *auth.Repository
+}
+
+func NewHandler(p *push.Service, authRepo *auth.Repository) *Handler {
+	return &Handler{push: p, authRepo: authRepo}
+}
+
+func (h *Handler) RegisterRoutes(r chi.Router) {
+	r.Group(func(r chi.Router) {
+		r.Use(h.authRepo.Middleware())
+		r.Put("/me/push-device", h.registerDevice)
+	})
+}
+
+type registerDeviceRequest struct {
+	DeviceID string `json:"deviceId"`
+}
+
+// registerDevice handles PUT /me/push-device. There is nothing to undo it: on
+// sign-out the app unregisters with Firebase, which works without a session.
+func (h *Handler) registerDevice(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	var req registerDeviceRequest
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
+		apierror.Write(w, r, apierror.Validation("invalid request body"))
+		return
+	}
+	err := h.push.Register(r.Context(), u.ID.String(), req.DeviceID)
+	if errors.Is(err, push.ErrInvalidDevice) {
+		apierror.Write(w, r, apierror.Validation("deviceId is not valid"))
+		return
+	}
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
+}
