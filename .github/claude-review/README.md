@@ -5,7 +5,7 @@
 | When | What happens |
 |---|---|
 | A pull request is opened, reopened, marked ready or pushed to | A new agent runs `/engineering:code-review`, posts one review with inline comments, and sets the `Claude review` status on that commit. A commit that already has a review is skipped. |
-| A bot such as Dependabot opens or pushes to a pull request | `claude-review-bots.yml` starts the same review from the default branch. |
+| A bot such as Dependabot opens or pushes to a pull request | `claude-review.yml` skips it, and `claude-review-bots.yml` then starts the same review from the default branch. |
 | A pull request closes | A second agent looks at which comments were fixed, rejected or missed, and updates the learnings. Those from bots are left out, since version bumps rarely teach anything. |
 | You run the workflow by hand with a pull request number | The pull request is reviewed again. |
 
