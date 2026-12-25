@@ -141,8 +141,7 @@ platform's env var UI (Render dashboard). Never in this repo, never in a commit.
 ```
 cp .env.example .env      # fill in CLERK_SECRET_KEY at minimum
 docker compose up -d postgres
-migrate -path db/migrations -database "$DATABASE_URL" up
-go run ./cmd/api
+go run ./cmd/api          # applies pending migrations first
 ```
 
 Toolchain on this machine was installed by hand (not via winget — that hung on a UAC prompt
@@ -190,8 +189,9 @@ independently (cheap, no coupling) or it belongs in a shared platform package.
 
 **Migrations owned per-domain**: PR1 laid down the base schema. If a domain PR needs an
 additional column/table beyond that (e.g. a `coach_profiles.is_featured` flag), add a new
-sequential migration file — don't edit an already-applied migration. Run
-`migrate -path db/migrations -database "$DATABASE_URL" up` to apply, `sqlc generate` after
+sequential migration file — don't edit an already-applied migration. The API applies pending
+migrations when it starts, hosted ones included, while the previous version is still serving, so a
+migration must not break the code that is live. Run `sqlc generate` after
 any query/schema change, then `go build ./... && go vet ./...` before considering the PR done.
 
 **Auth in handlers**: never trust a client-supplied field for "who is the caller" (e.g. a
