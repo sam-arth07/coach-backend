@@ -20,7 +20,11 @@ fixed, or answered with a reason that the reviewer checked. Minor findings do no
 back. A new push needs a new LGTM. After answering a finding without a push, run the
 workflow by hand to get a new verdict.
 
-GitHub does not enforce this unless `Claude review` is a required status check. Pull requests from forks
+GitHub does not enforce this unless `Claude review` is a required status check. Even then, a
+branch in this repository that edits `.github/workflows/` could set the status itself, so
+read the workflow changes of such a pull request yourself. This gap is open, not accepted.
+
+Pull requests from forks
 and bots are not reviewed: GitHub does not give those runs the secret.
 
 ## Setup
