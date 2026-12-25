@@ -8,6 +8,7 @@ import (
 	"fmt"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coach-backend/internal/platform/db/sqlcgen"
@@ -41,4 +42,12 @@ func (r *Repository) UpsertProfile(ctx context.Context, arg sqlcgen.UpsertCoache
 		return sqlcgen.CoacheeProfile{}, fmt.Errorf("upsert coachee profile: %w", err)
 	}
 	return profile, nil
+}
+
+// EraseUser empties the coachee profile. Part of deleting an account.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if err := r.q.WithTx(tx).EraseCoacheeProfile(ctx, userID); err != nil {
+		return fmt.Errorf("erase coachee profile: %w", err)
+	}
+	return nil
 }

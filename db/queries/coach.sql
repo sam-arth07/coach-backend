@@ -286,3 +286,12 @@ DELETE FROM session_days WHERE coach_user_id = $1;
 
 -- name: InsertSessionDay :exec
 INSERT INTO session_days (coach_user_id, day_of_week) VALUES ($1, $2);
+
+-- name: EraseCoachProfile :exec
+-- The row stays: conversations and sessions show its name. Without delivery_mode
+-- and price_per_session no discovery query returns it.
+UPDATE coach_profiles
+SET name = 'Deleted account', photo_ref = NULL, bio = '', subcategory = NULL, delivery_mode = NULL,
+    price_per_session = NULL, experience_years = NULL, location = NULL, availability_set = false,
+    audience_types = '{}', batch_types = '{}', verification_status = 'NONE', is_featured = false, updated_at = now()
+WHERE user_id = $1;

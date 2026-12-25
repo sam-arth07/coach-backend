@@ -68,3 +68,14 @@ LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
 
 -- name: CountBookingsAsCoachee :one
 SELECT count(*) FROM booking_details WHERE coachee_user_id = $1 AND upcoming = sqlc.arg('upcoming')::boolean;
+
+-- name: ListCancellableBookings :many
+-- In the order their conversations are locked in, so two accounts deleted at the
+-- same moment can't wait for each other.
+SELECT * FROM booking_details
+WHERE (coach_user_id = sqlc.arg('user_id') OR coachee_user_id = sqlc.arg('user_id'))
+  AND status = 'CONFIRMED' AND starts_at > now()
+ORDER BY thread_id, starts_at;
+
+-- name: DeleteBookingSettings :exec
+DELETE FROM booking_settings WHERE coach_user_id = $1;

@@ -8,10 +8,14 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/google/uuid"
+
 	"coach-backend/internal/platform/apierror"
 )
 
-const presignLifetime = 10 * time.Minute
+// PresignLifetime is how long an upload link works. Someone who deleted their
+// account could still use one until then.
+const PresignLifetime = 10 * time.Minute
 
 // Store is where photo bytes live. Keys come from NewKey or ParseKey.
 type Store interface {
@@ -20,6 +24,8 @@ type Store interface {
 	PresignUpload(ctx context.Context, key Key, contentType string) (string, error)
 	// Serve answers GET /media/{owner}/{file}.
 	Serve(w http.ResponseWriter, r *http.Request, key Key)
+	// DeleteAll deletes every photo owner uploaded. Having none is not an error.
+	DeleteAll(ctx context.Context, owner uuid.UUID) error
 }
 
 var errUnavailable = apierror.New(http.StatusServiceUnavailable, "PHOTO_STORAGE_UNAVAILABLE",
@@ -32,6 +38,8 @@ type Unavailable struct{}
 func (Unavailable) PresignUpload(context.Context, Key, string) (string, error) {
 	return "", errUnavailable
 }
+
+func (Unavailable) DeleteAll(context.Context, uuid.UUID) error { return nil }
 
 func (Unavailable) Serve(w http.ResponseWriter, r *http.Request, _ Key) {
 	apierror.Write(w, r, apierror.NotFound("photo not found"))

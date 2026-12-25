@@ -10,3 +10,9 @@ ON CONFLICT (user_id) DO UPDATE SET
     location = EXCLUDED.location,
     updated_at = now()
 RETURNING *;
+
+-- name: EraseCoacheeProfile :exec
+-- The row stays: conversations, sessions and reviews show its name.
+UPDATE coachee_profiles
+SET name = 'Deleted account', photo_ref = NULL, location = '', updated_at = now()
+WHERE user_id = $1;

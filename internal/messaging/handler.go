@@ -33,6 +33,7 @@ func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
 		LastMessagePreview:   t.LastMessagePreview,
 		LastMessageAtEpochMs: t.LastMessageAt.Time.UnixMilli(),
 		Unread:               unread,
+		AccountDeleted:       t.AccountDeleted,
 	}
 }
 
@@ -299,7 +300,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, created, err := h.repo.SendMessage(r.Context(), threadID, isCoach, text, optionalUUID(req.RequestID))
+	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, text, optionalUUID(req.RequestID))
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

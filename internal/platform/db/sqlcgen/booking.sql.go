@@ -90,6 +90,15 @@ func (q *Queries) DeleteBookingHours(ctx context.Context, coachUserID uuid.UUID)
 	return err
 }
 
+const deleteBookingSettings = `-- name: DeleteBookingSettings :exec
+DELETE FROM booking_settings WHERE coach_user_id = $1
+`
+
+func (q *Queries) DeleteBookingSettings(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteBookingSettings, coachUserID)
+	return err
+}
+
 const getBookableCoach = `-- name: GetBookableCoach :one
 SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1
 `
@@ -330,6 +339,53 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 		arg.OffsetCount,
 		arg.LimitCount,
 	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingDetail
+	for rows.Next() {
+		var i BookingDetail
+		if err := rows.Scan(
+			&i.ID,
+			&i.CoachUserID,
+			&i.CoacheeUserID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.DeliveryMode,
+			&i.Price,
+			&i.Note,
+			&i.Status,
+			&i.CancelledByCoach,
+			&i.Upcoming,
+			&i.CoachName,
+			&i.CoachPhotoRef,
+			&i.CoachLocation,
+			&i.CoacheeName,
+			&i.CoacheePhotoRef,
+			&i.ThreadID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listCancellableBookings = `-- name: ListCancellableBookings :many
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id FROM booking_details
+WHERE (coach_user_id = $1 OR coachee_user_id = $1)
+  AND status = 'CONFIRMED' AND starts_at > now()
+ORDER BY thread_id, starts_at
+`
+
+// In the order their conversations are locked in, so two accounts deleted at the
+// same moment can't wait for each other.
+func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID) ([]BookingDetail, error) {
+	rows, err := q.db.Query(ctx, listCancellableBookings, userID)
 	if err != nil {
 		return nil, err
 	}

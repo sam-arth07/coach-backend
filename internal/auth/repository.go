@@ -2,9 +2,14 @@ package auth
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/clerk/clerk-sdk-go/v2"
+	clerkuser "github.com/clerk/clerk-sdk-go/v2/user"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"coach-backend/internal/platform/db/sqlcgen"
@@ -72,6 +77,30 @@ func (r *Repository) SyncUser(ctx context.Context, clerkUserID, phoneNumber stri
 func (r *Repository) AddRole(ctx context.Context, userID uuid.UUID, role string) error {
 	if err := r.q.AddUserRole(ctx, sqlcgen.AddUserRoleParams{UserID: userID, Role: role}); err != nil {
 		return fmt.Errorf("add role: %w", err)
+	}
+	return nil
+}
+
+// EraseUser removes the phone number, Clerk id and roles. The row itself stays,
+// see migration 16. Part of deleting an account.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	q := r.q.WithTx(tx)
+	if err := errors.Join(q.EraseUserIdentity(ctx, userID), q.DeleteUserRoles(ctx, userID)); err != nil {
+		return fmt.Errorf("erase user: %w", err)
+	}
+	return nil
+}
+
+// DeleteIdentity deletes the person at Clerk, which ends their sessions on every
+// phone. Someone already deleted there counts as success.
+func (r *Repository) DeleteIdentity(ctx context.Context, clerkUserID string) error {
+	_, err := clerkuser.Delete(ctx, clerkUserID)
+	var apiErr *clerk.APIErrorResponse
+	if errors.As(err, &apiErr) && apiErr.HTTPStatusCode == http.StatusNotFound {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("delete clerk user: %w", err)
 	}
 	return nil
 }

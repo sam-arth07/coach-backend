@@ -11,6 +11,18 @@ import (
 	"github.com/google/uuid"
 )
 
+const eraseCoacheeProfile = `-- name: EraseCoacheeProfile :exec
+UPDATE coachee_profiles
+SET name = 'Deleted account', photo_ref = NULL, location = '', updated_at = now()
+WHERE user_id = $1
+`
+
+// The row stays: conversations, sessions and reviews show its name.
+func (q *Queries) EraseCoacheeProfile(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, eraseCoacheeProfile, userID)
+	return err
+}
+
 const getCoacheeProfile = `-- name: GetCoacheeProfile :one
 SELECT user_id, name, photo_ref, location, created_at, updated_at FROM coachee_profiles WHERE user_id = $1
 `

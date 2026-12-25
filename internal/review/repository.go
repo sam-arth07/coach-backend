@@ -95,3 +95,13 @@ func (r *Repository) CountReviews(ctx context.Context, coachUserID uuid.UUID) (i
 	}
 	return count, nil
 }
+
+// EraseUser removes the reviews a coach received, and the name from those a
+// coachee wrote. Part of deleting an account.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	q := r.q.WithTx(tx)
+	if err := errors.Join(q.DeleteReviewsOfCoach(ctx, userID), q.EraseReviewerName(ctx, pgtype.UUID{Bytes: userID, Valid: true})); err != nil {
+		return fmt.Errorf("erase reviews: %w", err)
+	}
+	return nil
+}

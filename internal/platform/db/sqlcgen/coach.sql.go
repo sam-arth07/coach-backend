@@ -100,6 +100,21 @@ func (q *Queries) DeleteSessionPackages(ctx context.Context, coachUserID uuid.UU
 	return err
 }
 
+const eraseCoachProfile = `-- name: EraseCoachProfile :exec
+UPDATE coach_profiles
+SET name = 'Deleted account', photo_ref = NULL, bio = '', subcategory = NULL, delivery_mode = NULL,
+    price_per_session = NULL, experience_years = NULL, location = NULL, availability_set = false,
+    audience_types = '{}', batch_types = '{}', verification_status = 'NONE', is_featured = false, updated_at = now()
+WHERE user_id = $1
+`
+
+// The row stays: conversations and sessions show its name. Without delivery_mode
+// and price_per_session no discovery query returns it.
+func (q *Queries) EraseCoachProfile(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, eraseCoachProfile, userID)
+	return err
+}
+
 const getCategories = `-- name: GetCategories :many
 
 SELECT id, name FROM categories ORDER BY name

@@ -34,6 +34,30 @@ func (q *Queries) CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID
 	return count, err
 }
 
+const deleteReviewsOfCoach = `-- name: DeleteReviewsOfCoach :exec
+WITH superseded AS (
+    DELETE FROM reviews_superseded s WHERE s.coach_user_id = $1
+)
+DELETE FROM reviews r WHERE r.coach_user_id = $1
+`
+
+func (q *Queries) DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteReviewsOfCoach, coachUserID)
+	return err
+}
+
+const eraseReviewerName = `-- name: EraseReviewerName :exec
+WITH superseded AS (
+    UPDATE reviews_superseded s SET coachee_name = 'Deleted account' WHERE s.coachee_user_id = $1
+)
+UPDATE reviews r SET coachee_name = 'Deleted account' WHERE r.coachee_user_id = $1
+`
+
+func (q *Queries) EraseReviewerName(ctx context.Context, coacheeUserID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, eraseReviewerName, coacheeUserID)
+	return err
+}
+
 const getReviewByCoachee = `-- name: GetReviewByCoachee :one
 SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name

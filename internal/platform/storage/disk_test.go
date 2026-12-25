@@ -29,7 +29,7 @@ func TestDiskUploadLinkExpires(t *testing.T) {
 	if code := upload(); code != http.StatusOK {
 		t.Fatalf("fresh link: status = %d", code)
 	}
-	disk.now = func() time.Time { return time.Now().Add(presignLifetime + time.Minute) }
+	disk.now = func() time.Time { return time.Now().Add(PresignLifetime + time.Minute) }
 	if code := upload(); code != http.StatusForbidden {
 		t.Fatalf("expired link: status = %d, want 403", code)
 	}

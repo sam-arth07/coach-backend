@@ -8,6 +8,7 @@ import (
 	"context"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type Querier interface {
@@ -32,15 +33,31 @@ type Querier interface {
 	CountUpcomingBookings(ctx context.Context, arg CountUpcomingBookingsParams) (int64, error)
 	// No row comes back for a request_id the coachee already used with this coach.
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
+	DeleteAccountDeletion(ctx context.Context, userID uuid.UUID) error
 	DeleteBookingHours(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteBookingSettings(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCertifications(ctx context.Context, coachUserID uuid.UUID) error
 	// Replace-all-on-update for child tables (fine at this scale per CLAUDE.md
 	// conventions) — delete then reinsert inside one transaction rather than
 	// diffing. All run via Repository.UpsertCoachProfile.
 	DeleteCoachCategories(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionDays(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionPackages(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteUserRoles(ctx context.Context, userID uuid.UUID) error
+	// The row stays: conversations and sessions show its name. Without delivery_mode
+	// and price_per_session no discovery query returns it.
+	EraseCoachProfile(ctx context.Context, userID uuid.UUID) error
+	// The row stays: conversations, sessions and reviews show its name.
+	EraseCoacheeProfile(ctx context.Context, userID uuid.UUID) error
+	// The rows stay, because the number of people interested in a coach is counted from them.
+	EraseInterestMessages(ctx context.Context, coacheeUserID pgtype.UUID) error
+	EraseReviewerName(ctx context.Context, coacheeUserID pgtype.UUID) error
+	// Both columns are unique and required, so they get a value that is neither a
+	// Clerk id nor a phone number. The number can then sign up again.
+	EraseUserIdentity(ctx context.Context, id uuid.UUID) error
 	// What a booking needs to know about the coach. internal/coach owns the table.
 	GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBookableCoachRow, error)
 	GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error)
@@ -103,6 +120,7 @@ type Querier interface {
 	// Read-only look at internal/messaging's table: a conversation is what makes
 	// a coachee eligible to review a coach.
 	HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoachParams) (bool, error)
+	InsertAccountDeletion(ctx context.Context, arg InsertAccountDeletionParams) error
 	InsertBooking(ctx context.Context, arg InsertBookingParams) (uuid.UUID, error)
 	InsertBookingHours(ctx context.Context, arg InsertBookingHoursParams) error
 	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
@@ -114,12 +132,17 @@ type Querier interface {
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
 	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
+	IsAccountBeingDeleted(ctx context.Context, clerkUserID string) (bool, error)
+	ListAccountDeletions(ctx context.Context, before pgtype.Timestamptz) ([]AccountDeletion, error)
 	// The weekdays a coach can be booked on. internal/booking owns the table.
 	ListBookableDays(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
 	ListBookingHours(ctx context.Context, coachUserID uuid.UUID) ([]BookingHour, error)
 	// Upcoming ones soonest first, past ones latest first.
 	ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoachParams) ([]BookingDetail, error)
 	ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsCoacheeParams) ([]BookingDetail, error)
+	// In the order their conversations are locked in, so two accounts deleted at the
+	// same moment can't wait for each other.
+	ListCancellableBookings(ctx context.Context, userID uuid.UUID) ([]BookingDetail, error)
 	ListCategoryIDsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CoachCategory, error)
 	ListCertificationsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]Certification, error)
 	ListCoaches(ctx context.Context, arg ListCoachesParams) ([]ListCoachesRow, error)
@@ -151,6 +174,13 @@ type Querier interface {
 	// Bookings of one coach go in one at a time. Two that overlap would otherwise
 	// wait for each other in the exclusion constraint, which ends in a deadlock error.
 	LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID) error
+	// Waits for messages and bookings that are being written for this person, which
+	// hold the row FOR KEY SHARE, and makes later ones wait and then see deleted_at.
+	LockUserForDeletion(ctx context.Context, id uuid.UUID) (string, error)
+	// Whether the accounts of these two people were deleted. Holds the rows, so that
+	// neither can be while the message, or the booking it belongs to, is written.
+	// Run it before anything that locks the conversation.
+	LockUsersForMessage(ctx context.Context, arg LockUsersForMessageParams) ([]bool, error)
 	// Run this before InsertMessage in the same transaction. It locks the thread
 	// row, so messages in one thread commit in seq order. Without that, a reader
 	// could see seq 5, move its cursor past it, and never be given a late seq 4.

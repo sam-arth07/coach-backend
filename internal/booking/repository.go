@@ -362,37 +362,8 @@ func (r *Repository) Cancel(ctx context.Context, b sqlcgen.BookingDetail, byCoac
 	if b.Status == cancelled {
 		return b, nil
 	}
-	loc := time.UTC
-	if hours, err := r.GetHours(ctx, b.CoachUserID); err != nil {
-		return sqlcgen.BookingDetail{}, err
-	} else if hours.TimeZone != nil {
-		if l, err := time.LoadLocation(*hours.TimeZone); err == nil {
-			loc = l
-		}
-	}
-	text := "Session cancelled: " + sessionTime(b.StartsAt.Time, loc)
-	if reason != "" {
-		text += "\n" + reason
-	}
-
 	err := r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		// The conversation is locked before the booking here and in Create, so
-		// the two can't wait for each other.
-		tell := r.inbox.AddCoacheeMessage
-		if byCoach {
-			tell = r.inbox.AddCoachMessage
-		}
-		if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
-			return fmt.Errorf("tell the other side: %w", err)
-		}
-		changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})
-		if err != nil {
-			return fmt.Errorf("cancel booking: %w", err)
-		}
-		if changed == 0 {
-			return errStarted
-		}
-		return nil
+		return r.cancel(ctx, tx, q, b, byCoach, reason)
 	})
 	if err != nil && !errors.Is(err, errStarted) {
 		return sqlcgen.BookingDetail{}, err
@@ -406,6 +377,59 @@ func (r *Repository) Cancel(ctx context.Context, b sqlcgen.BookingDetail, byCoac
 		return sqlcgen.BookingDetail{}, err
 	}
 	return after, nil
+}
+
+func (r *Repository) cancel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, b sqlcgen.BookingDetail, byCoach bool, reason string) error {
+	loc := time.UTC
+	settings, err := q.GetBookingSettings(ctx, b.CoachUserID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return fmt.Errorf("get booking settings: %w", err)
+	}
+	if l, err := time.LoadLocation(settings.TimeZone); err == nil { // "" is UTC
+		loc = l
+	}
+	text := "Session cancelled: " + sessionTime(b.StartsAt.Time, loc)
+	if reason != "" {
+		text += "\n" + reason
+	}
+
+	// The conversation is locked before the booking here and in Create, so the
+	// two can't wait for each other.
+	tell := r.inbox.AddCoacheeMessage
+	if byCoach {
+		tell = r.inbox.AddCoachMessage
+	}
+	if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
+		return fmt.Errorf("tell the other side: %w", err)
+	}
+	changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})
+	if err != nil {
+		return fmt.Errorf("cancel booking: %w", err)
+	}
+	if changed == 0 {
+		return errStarted
+	}
+	return nil
+}
+
+// EraseUser cancels the upcoming sessions of someone who deletes their account,
+// so nobody turns up for one, and removes a coach's hours. Past sessions stay
+// for the other side.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	q := r.q.WithTx(tx)
+	bookings, err := q.ListCancellableBookings(ctx, userID)
+	if err != nil {
+		return fmt.Errorf("list bookings: %w", err)
+	}
+	for _, b := range bookings {
+		if err := r.cancel(ctx, tx, q, b, b.CoachUserID == userID, "This account was deleted."); err != nil {
+			return err
+		}
+	}
+	if err := q.DeleteBookingSettings(ctx, userID); err != nil {
+		return fmt.Errorf("delete booking settings: %w", err)
+	}
+	return nil
 }
 
 func timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

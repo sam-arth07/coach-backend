@@ -27,8 +27,30 @@ func (q *Queries) AddUserRole(ctx context.Context, arg AddUserRoleParams) error 
 	return err
 }
 
+const deleteUserRoles = `-- name: DeleteUserRoles :exec
+DELETE FROM user_roles WHERE user_id = $1
+`
+
+func (q *Queries) DeleteUserRoles(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteUserRoles, userID)
+	return err
+}
+
+const eraseUserIdentity = `-- name: EraseUserIdentity :exec
+UPDATE users
+SET clerk_user_id = 'deleted:' || id, phone_number = 'deleted:' || id, deleted_at = COALESCE(deleted_at, now())
+WHERE id = $1
+`
+
+// Both columns are unique and required, so they get a value that is neither a
+// Clerk id nor a phone number. The number can then sign up again.
+func (q *Queries) EraseUserIdentity(ctx context.Context, id uuid.UUID) error {
+	_, err := q.db.Exec(ctx, eraseUserIdentity, id)
+	return err
+}
+
 const getUserByClerkID = `-- name: GetUserByClerkID :one
-SELECT id, clerk_user_id, phone_number, created_at FROM users WHERE clerk_user_id = $1
+SELECT id, clerk_user_id, phone_number, created_at, deleted_at FROM users WHERE clerk_user_id = $1
 `
 
 func (q *Queries) GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error) {
@@ -39,6 +61,7 @@ func (q *Queries) GetUserByClerkID(ctx context.Context, clerkUserID string) (Use
 		&i.ClerkUserID,
 		&i.PhoneNumber,
 		&i.CreatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }
@@ -67,11 +90,22 @@ func (q *Queries) GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string,
 	return items, nil
 }
 
+const isAccountBeingDeleted = `-- name: IsAccountBeingDeleted :one
+SELECT EXISTS (SELECT 1 FROM account_deletions WHERE clerk_user_id = $1)
+`
+
+func (q *Queries) IsAccountBeingDeleted(ctx context.Context, clerkUserID string) (bool, error) {
+	row := q.db.QueryRow(ctx, isAccountBeingDeleted, clerkUserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
 const upsertUserByClerkID = `-- name: UpsertUserByClerkID :one
 INSERT INTO users (clerk_user_id, phone_number)
 VALUES ($1, $2)
 ON CONFLICT (clerk_user_id) DO UPDATE SET phone_number = EXCLUDED.phone_number
-RETURNING id, clerk_user_id, phone_number, created_at
+RETURNING id, clerk_user_id, phone_number, created_at, deleted_at
 `
 
 type UpsertUserByClerkIDParams struct {
@@ -87,6 +121,7 @@ func (q *Queries) UpsertUserByClerkID(ctx context.Context, arg UpsertUserByClerk
 		&i.ClerkUserID,
 		&i.PhoneNumber,
 		&i.CreatedAt,
+		&i.DeletedAt,
 	)
 	return i, err
 }

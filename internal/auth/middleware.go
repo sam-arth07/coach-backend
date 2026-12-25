@@ -3,6 +3,7 @@ package auth
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/clerk/clerk-sdk-go/v2"
@@ -66,8 +67,17 @@ func (repo *Repository) syncUser(next http.Handler) http.Handler {
 }
 
 func (repo *Repository) provisionFromClerk(ctx context.Context, clerkUserID string) (User, error) {
-	client := clerkuser.NewClient(&clerk.ClientConfig{})
-	cu, err := client.Get(ctx, clerkUserID)
+	// A session stays valid for a moment after its account was deleted. It must
+	// not bring the account back.
+	deleting, err := repo.q.IsAccountBeingDeleted(ctx, clerkUserID)
+	if err != nil {
+		return User{}, fmt.Errorf("is account being deleted: %w", err)
+	}
+	if deleting {
+		return User{}, apierror.ErrUnauthorized
+	}
+
+	cu, err := clerkuser.Get(ctx, clerkUserID)
 	if err != nil {
 		return User{}, apierror.ErrUnauthorized
 	}

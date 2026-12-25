@@ -49,3 +49,15 @@ LIMIT $2 OFFSET $3;
 
 -- name: CountReviewsByCoach :one
 SELECT COUNT(*) FROM reviews WHERE coach_user_id = $1;
+
+-- name: DeleteReviewsOfCoach :exec
+WITH superseded AS (
+    DELETE FROM reviews_superseded s WHERE s.coach_user_id = $1
+)
+DELETE FROM reviews r WHERE r.coach_user_id = $1;
+
+-- name: EraseReviewerName :exec
+WITH superseded AS (
+    UPDATE reviews_superseded s SET coachee_name = 'Deleted account' WHERE s.coachee_user_id = $1
+)
+UPDATE reviews r SET coachee_name = 'Deleted account' WHERE r.coachee_user_id = $1;

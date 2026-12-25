@@ -1,7 +1,6 @@
 package storage
 
 import (
-	"fmt"
 	"regexp"
 	"strings"
 
@@ -21,8 +20,10 @@ var keyAtEnd = regexp.MustCompile(`(?:^|/)(media/` + uuidPattern + `/` + uuidPat
 
 // NewKey returns a fresh key for a photo uploaded by owner. ext includes the dot.
 func NewKey(owner uuid.UUID, ext string) Key {
-	return Key(fmt.Sprintf("media/%s/%s%s", owner, uuid.New(), ext))
+	return Key(ownerFolder(owner) + uuid.New().String() + ext)
 }
+
+func ownerFolder(owner uuid.UUID) string { return "media/" + owner.String() + "/" }
 
 // ParseKey finds the key in any form a ref has had: the key itself, a URL built
 // from it, or the s3://bucket/key refs that early versions stored.
@@ -36,7 +37,7 @@ func ParseKey(ref string) (Key, bool) {
 }
 
 func (k Key) ownedBy(owner uuid.UUID) bool {
-	return strings.HasPrefix(string(k), "media/"+owner.String()+"/")
+	return strings.HasPrefix(string(k), ownerFolder(owner))
 }
 
 // Refs translates between the keys in the database and the photo refs clients
