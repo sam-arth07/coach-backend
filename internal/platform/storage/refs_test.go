@@ -34,6 +34,12 @@ func TestRefs(t *testing.T) {
 			t.Errorf("Claim(%q) = %q, want an error", ref, got)
 		}
 	}
+	blank := " "
+	for _, unset := range []*string{nil, new(string), &blank} {
+		if got, err := cdn.ClaimOptional(owner, unset); got != nil || err != nil {
+			t.Errorf("ClaimOptional(unset) = %v, %v", got, err)
+		}
+	}
 	if cdn.OptionalURL(nil) != nil {
 		t.Error("OptionalURL(nil) != nil")
 	}

@@ -84,9 +84,9 @@ func (r Refs) Claim(owner uuid.UUID, ref string) (string, error) {
 	return string(key), nil
 }
 
-// ClaimOptional is Claim for a nullable field.
+// ClaimOptional is Claim for a nullable field, where blank also means unset.
 func (r Refs) ClaimOptional(owner uuid.UUID, ref *string) (*string, error) {
-	if ref == nil {
+	if ref == nil || strings.TrimSpace(*ref) == "" {
 		return nil, nil
 	}
 	key, err := r.Claim(owner, *ref)
