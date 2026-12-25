@@ -167,3 +167,32 @@ func TestMessageOrderMigrationNumbersExistingMessages(t *testing.T) {
 	dbtest.Apply(t, pool, target+".down.sql")
 	exec(insertThird)
 }
+
+func TestCoachThreadStats(t *testing.T) {
+	a := newAPI(t)
+	c, other := a.newCoach(), a.newCoach()
+	stats := func() (s messaging.ThreadStats) {
+		a.do(c, "GET", "/me/threads/stats", nil, http.StatusOK, &s)
+		return s
+	}
+
+	if got := stats(); got.Total != 0 || got.ReplyRatePercent != nil {
+		t.Errorf("without threads = %+v, want no reply rate", got)
+	}
+
+	first := a.newThread(a.newLearner("Ravi"), c)
+	a.newThread(a.newLearner("Mira"), c)
+	a.newThread(a.newLearner("Zoya"), c)
+	a.newThread(a.newLearner("Ravi"), other)
+	a.messages(c, first.ID)
+	a.send(c, first.ID, "one")
+	a.send(c, first.ID, "two") // a second reply doesn't count twice
+
+	got := stats()
+	if got.Total != 3 || got.Unread != 2 || got.Replied != 1 || got.ReplyRatePercent == nil || *got.ReplyRatePercent != 33 {
+		t.Errorf("stats = %+v, want 3 total, 2 unread, 1 replied, 33%%", got)
+	}
+
+	a.do(nil, "GET", "/me/threads/stats", nil, http.StatusUnauthorized, nil)
+	a.do(a.newLearner("Ravi"), "GET", "/me/threads/stats", nil, http.StatusForbidden, nil)
+}

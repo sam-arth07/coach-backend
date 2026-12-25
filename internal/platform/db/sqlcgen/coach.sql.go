@@ -15,6 +15,7 @@ import (
 const countCoaches = `-- name: CountCoaches :one
 SELECT COUNT(*) FROM coach_profiles cp
 WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
   AND ($1::text IS NULL OR EXISTS (
         SELECT 1 FROM coach_categories cc
         WHERE cc.coach_user_id = cp.user_id AND cc.category_id = $1
@@ -31,6 +32,7 @@ func (q *Queries) CountCoaches(ctx context.Context, categoryID *string) (int64, 
 const countSearchCoaches = `-- name: CountSearchCoaches :one
 SELECT COUNT(*) FROM coach_profiles cp
 WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
   AND (
     cp.name ILIKE '%' || $1::text || '%'
     OR cp.subcategory ILIKE '%' || $1::text || '%'
@@ -119,6 +121,11 @@ SELECT id, name FROM categories ORDER BY name
 // AND price_per_session IS NOT NULL) so an in-progress onboarding profile
 // never surfaces through any discovery endpoint.
 //
+// The queries that list coaches also require availability_set: a coach who
+// turned off "accepting new coachees" is told they are hidden. GetCoachByID
+// doesn't, because people who already chat with them still open their page. It
+// returns the flag instead.
+//
 // rating/ratingCount are deliberately NOT computed here. sqlc's built-in
 // (non-database) nullability analyzer never marks an AVG()-derived output
 // column as nullable — tried as a correlated scalar subquery, a LEFT JOIN to
@@ -155,7 +162,7 @@ const getCoachByID = `-- name: GetCoachByID :one
 SELECT
     cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
     cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
-    cp.batch_types, cp.verification_status, cp.created_at,
+    cp.batch_types, cp.verification_status, cp.created_at, cp.availability_set,
     (cp.created_at > now() - interval '30 days') AS is_new,
     COALESCE(itr.interested_count, 0)::int AS interested_count,
     COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
@@ -183,6 +190,7 @@ type GetCoachByIDRow struct {
 	BatchTypes         []string           `json:"batch_types"`
 	VerificationStatus string             `json:"verification_status"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	AvailabilitySet    bool               `json:"availability_set"`
 	IsNew              bool               `json:"is_new"`
 	InterestedCount    int32              `json:"interested_count"`
 	ResponsiveTier     string             `json:"responsive_tier"`
@@ -205,6 +213,7 @@ func (q *Queries) GetCoachByID(ctx context.Context, userID uuid.UUID) (GetCoachB
 		&i.BatchTypes,
 		&i.VerificationStatus,
 		&i.CreatedAt,
+		&i.AvailabilitySet,
 		&i.IsNew,
 		&i.InterestedCount,
 		&i.ResponsiveTier,
@@ -423,6 +432,7 @@ LEFT JOIN (
 ) itr ON itr.coach_user_id = cp.user_id
 LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
 WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
   AND ($1::text IS NULL OR EXISTS (
         SELECT 1 FROM coach_categories cc
         WHERE cc.coach_user_id = cp.user_id AND cc.category_id = $1
@@ -508,6 +518,7 @@ LEFT JOIN (
 ) itr ON itr.coach_user_id = cp.user_id
 LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
 WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
   AND ($1::text IS NULL OR EXISTS (
         SELECT 1 FROM coach_categories cc
         WHERE cc.coach_user_id = cp.user_id AND cc.category_id = $1
@@ -590,6 +601,7 @@ LEFT JOIN (
 LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
 WHERE cp.is_featured = true
   AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
 ORDER BY cp.created_at DESC
 LIMIT 20
 `
@@ -796,6 +808,7 @@ LEFT JOIN (
 ) itr ON itr.coach_user_id = cp.user_id
 LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
 WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+  AND cp.availability_set
   AND (
     cp.name ILIKE '%' || $1::text || '%'
     OR cp.subcategory ILIKE '%' || $1::text || '%'

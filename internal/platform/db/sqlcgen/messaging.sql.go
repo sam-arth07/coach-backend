@@ -12,6 +12,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const coachAcceptsNewThreads = `-- name: CoachAcceptsNewThreads :one
+SELECT availability_set FROM coach_profiles WHERE user_id = $1
+`
+
+func (q *Queries) CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, coachAcceptsNewThreads, userID)
+	var availability_set bool
+	err := row.Scan(&availability_set)
+	return availability_set, err
+}
+
 const coachProfileExistsForThread = `-- name: CoachProfileExistsForThread :one
 SELECT EXISTS(SELECT 1 FROM coach_profiles WHERE user_id = $1) AS coach_exists
 `
@@ -43,6 +54,31 @@ func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.
 	var count int64
 	err := row.Scan(&count)
 	return count, err
+}
+
+const getCoachThreadStats = `-- name: GetCoachThreadStats :one
+SELECT count(*) AS total,
+       count(*) FILTER (WHERE t.unread_by_coach) AS unread,
+       count(*) FILTER (WHERE EXISTS (
+           SELECT 1 FROM messages m WHERE m.thread_id = t.id AND m.sender_is_coach
+       )) AS replied
+FROM threads t
+WHERE t.coach_user_id = $1
+`
+
+type GetCoachThreadStatsRow struct {
+	Total   int64 `json:"total"`
+	Unread  int64 `json:"unread"`
+	Replied int64 `json:"replied"`
+}
+
+// The coach home's numbers in one read. A thread counts as replied once the
+// coach has sent anything in it, the same rule as ComputeCoachReplyRates.
+func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error) {
+	row := q.db.QueryRow(ctx, getCoachThreadStats, coachUserID)
+	var i GetCoachThreadStatsRow
+	err := row.Scan(&i.Total, &i.Unread, &i.Replied)
+	return i, err
 }
 
 const getMessageSeq = `-- name: GetMessageSeq :one

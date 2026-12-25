@@ -32,6 +32,15 @@ type QueryMessage struct {
 	SentAtEpochMs int64  `json:"sentAtEpochMs"`
 }
 
+// ThreadStats is the coach home's summary of all their conversations.
+type ThreadStats struct {
+	Total   int64 `json:"total"`
+	Unread  int64 `json:"unread"`
+	Replied int64 `json:"replied"`
+	// ReplyRatePercent is null without any threads: "no data yet" is not 0%.
+	ReplyRatePercent *int `json:"replyRatePercent"`
+}
+
 // listResponse is the standard pagination envelope (CLAUDE.md's pagination
 // convention / guide §9): {"items": [...], "total": N}.
 type listResponse[T any] struct {

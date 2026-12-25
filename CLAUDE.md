@@ -36,6 +36,10 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - `POST /interests` also writes the message to the coach's inbox, in the same transaction.
   `internal/interest` declares an `Inbox` interface that `internal/messaging` implements; that
   (interface plus the caller's `pgx.Tx`) is the pattern for any write spanning two domains.
+- `availabilitySet` false means paused: the coach leaves every list and search, and starting a
+  conversation returns 409 `COACH_NOT_ACCEPTING`. Existing conversations carry on, and
+  `GET /coaches/{id}` still works, with `acceptingRequests` false. The check is in messaging's
+  `addCoacheeMessage`, so any new way to start a conversation gets it too.
 - `POST /threads` on an existing pair **appends** the message (200). It used to drop it.
 - An open chat polls `GET /threads/{id}/messages?after=<id>`, with the last id a *GET* returned. The id
   from the client's own POST would step over a reply that crossed with it. It is only safe because

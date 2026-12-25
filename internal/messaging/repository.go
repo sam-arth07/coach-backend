@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -27,6 +28,10 @@ type Repository struct {
 func NewRepository(pool *pgxpool.Pool) *Repository {
 	return &Repository{pool: pool, q: sqlcgen.New(pool)}
 }
+
+// errCoachNotAccepting answers an attempt to start a conversation with a coach
+// who paused new coachees. The client tells it apart by its code.
+var errCoachNotAccepting = apierror.New(http.StatusConflict, "COACH_NOT_ACCEPTING", "this coach is not accepting new coachees right now")
 
 // ThreadWithNames is the read-model row backing QueryThread: a threads row
 // plus the coach/coachee display names joined in at read time. See dto.go —
@@ -197,6 +202,15 @@ func (r *Repository) HasCoachReply(ctx context.Context, threadID uuid.UUID) (boo
 	return has, nil
 }
 
+// CoachThreadStats summarises every thread of one coach.
+func (r *Repository) CoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (sqlcgen.GetCoachThreadStatsRow, error) {
+	stats, err := r.q.GetCoachThreadStats(ctx, coachUserID)
+	if err != nil {
+		return sqlcgen.GetCoachThreadStatsRow{}, fmt.Errorf("coach thread stats: %w", err)
+	}
+	return stats, nil
+}
+
 // SendMessage adds a message to an existing thread. senderIsCoach must already
 // have been derived via participantRole from the caller's session, never taken
 // from the request body.
@@ -314,6 +328,18 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 	}
 	if err != nil {
 		return uuid.UUID{}, false, fmt.Errorf("find or create thread: %w", err)
+	}
+	if created {
+		// Rolling back removes the thread again. Checking here, not in the
+		// handlers, covers every way to start a conversation, and leaves
+		// existing ones open.
+		accepting, err := qtx.CoachAcceptsNewThreads(ctx, coachUserID)
+		if err != nil {
+			return uuid.UUID{}, false, fmt.Errorf("coach accepts new threads: %w", err)
+		}
+		if !accepting {
+			return uuid.UUID{}, false, errCoachNotAccepting
+		}
 	}
 
 	if _, err := appendMessage(ctx, qtx, threadID, false, text); err != nil {

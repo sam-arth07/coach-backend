@@ -45,6 +45,7 @@ type coreFields struct {
 	IsNew              bool
 	InterestedCount    int32
 	ResponsiveTier     string
+	AcceptingRequests  bool
 }
 
 func coreFromListCoaches(r sqlcgen.ListCoachesRow) coreFields {
@@ -55,6 +56,7 @@ func coreFromListCoaches(r sqlcgen.ListCoachesRow) coreFields {
 		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
+		AcceptingRequests: true,
 	}
 }
 
@@ -66,6 +68,7 @@ func coreFromListFeaturedCoaches(r sqlcgen.ListFeaturedCoachesRow) coreFields {
 		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
+		AcceptingRequests: true,
 	}
 }
 
@@ -77,6 +80,7 @@ func coreFromListCoachesForRanking(r sqlcgen.ListCoachesForRankingRow) coreField
 		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
+		AcceptingRequests: true,
 	}
 }
 
@@ -88,6 +92,7 @@ func coreFromGetCoachByID(r sqlcgen.GetCoachByIDRow) coreFields {
 		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
+		AcceptingRequests: r.AvailabilitySet,
 	}
 }
 
@@ -99,6 +104,7 @@ func coreFromSearchCoaches(r sqlcgen.SearchCoachesRow) coreFields {
 		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
+		AcceptingRequests: true,
 	}
 }
 
@@ -307,6 +313,7 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 			Certifications:     nonNilCertifications(certsByCoach[core.UserID]),
 			VerificationStatus: core.VerificationStatus,
 			ResponsiveTier:     core.ResponsiveTier,
+			AcceptingRequests:  core.AcceptingRequests,
 		})
 	}
 	return out, nil

@@ -8,11 +8,11 @@ import (
 	"context"
 	"fmt"
 	"log/slog"
-	"math"
 	"time"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"coach-backend/internal/messaging"
 	"coach-backend/internal/platform/db/sqlcgen"
 )
 
@@ -116,10 +116,7 @@ func (j *ResponsivenessJob) run(ctx context.Context) (int, error) {
 // practice Run never calls this for a coach with zero threads, since such
 // coaches don't appear in ComputeCoachReplyRates's GROUP BY at all.
 func ComputeReplyRateTier(totalThreads, repliedThreads int64) (percent int, tier string) {
-	if totalThreads <= 0 {
-		return 0, "STANDARD"
-	}
-	percent = int(math.Round(100 * float64(repliedThreads) / float64(totalThreads)))
+	percent = messaging.ReplyRatePercent(totalThreads, repliedThreads)
 	if percent >= ResponsiveThresholdPercent {
 		return percent, "RESPONSIVE"
 	}
