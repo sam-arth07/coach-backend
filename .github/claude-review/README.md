@@ -24,14 +24,18 @@ GitHub does not enforce this unless `Claude review` is a required status check. 
 branch in this repository that edits `.github/workflows/` could set the status itself, so
 read the workflow changes of such a pull request yourself. This gap is open, not accepted.
 
-Pull requests from forks
-and bots are not reviewed: GitHub does not give those runs the secret.
+Pull requests from forks,
+and from bots other than Dependabot, are not reviewed by themselves. After looking at one, you
+can start its review by hand.
 
 ## Setup
 
 1. Run `claude setup-token` in a terminal, signed in to your Claude subscription.
 2. Add the token as a repository secret named `CLAUDE_CODE_OAUTH_TOKEN`. Until then the
    workflow passes with a warning and reviews nothing.
+3. For Dependabot's pull requests, add the same token as a Dependabot secret too (Settings >
+   Secrets and variables > Dependabot), because their runs cannot read the one from step 2.
+   Without it, start those reviews by hand.
 
 Reviews count toward that subscription's usage limits. The model is Sonnet unless you set a
 repository variable named `CLAUDE_REVIEW_MODEL`.

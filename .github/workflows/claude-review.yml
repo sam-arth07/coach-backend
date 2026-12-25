@@ -27,12 +27,14 @@ env:
 
 jobs:
   review:
-    # GitHub gives fork pull requests no secrets, and the action rejects bot authors.
+    # GitHub gives fork pull requests no secrets. Of the bots, only Dependabot is reviewed: its
+    # runs read CLAUDE_CODE_OAUTH_TOKEN from the repository's Dependabot secrets.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.action != 'closed' &&
        github.event.pull_request.head.repo.full_name == github.repository &&
-       github.event.pull_request.user.type != 'Bot')
+       (github.event.pull_request.user.type != 'Bot' ||
+        github.event.pull_request.user.login == 'dependabot[bot]'))
     runs-on: ubuntu-latest
     timeout-minutes: 30
     concurrency:
@@ -76,6 +78,7 @@ jobs:
         with:
           claude_code_oauth_token: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
           github_token: ${{ github.token }}
+          allowed_bots: dependabot[bot]
           plugin_marketplaces: https://github.com/anthropics/knowledge-work-plugins.git
           plugins: engineering@knowledge-work-plugins
           prompt: |
