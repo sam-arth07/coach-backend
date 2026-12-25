@@ -59,6 +59,17 @@ func (q *Queries) ListAccountDeletions(ctx context.Context, before pgtype.Timest
 	return items, nil
 }
 
+const lockDeletions = `-- name: LockDeletions :exec
+SELECT pg_advisory_xact_lock(hashtext('account_deletion'))
+`
+
+// One deletion at a time. Two people who share a session would otherwise cancel
+// it for each other, and one of them would be refused.
+func (q *Queries) LockDeletions(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockDeletions)
+	return err
+}
+
 const lockUserForDeletion = `-- name: LockUserForDeletion :one
 SELECT clerk_user_id FROM users WHERE id = $1 FOR UPDATE
 `
