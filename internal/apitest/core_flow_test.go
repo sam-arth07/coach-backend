@@ -16,6 +16,16 @@ import (
 	"coach-backend/internal/review"
 )
 
+// A new database gets its categories from the migrations, not from cmd/seed.
+func TestNewDatabaseHasCategories(t *testing.T) {
+	a := newAPI(t)
+	var got []coach.Category
+	a.do(nil, "GET", "/categories", nil, http.StatusOK, &got)
+	if len(got) != 7 || !slices.ContainsFunc(got, func(c coach.Category) bool { return c.ID == "music" && c.Name == "Music" }) {
+		t.Errorf("GET /categories = %+v, want the 7 default categories", got)
+	}
+}
+
 func TestSavedCoachProfileIsListed(t *testing.T) {
 	a := newAPI(t)
 	c := a.newCoach()

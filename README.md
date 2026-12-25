@@ -129,7 +129,8 @@ service's **Environment**. To build another one, use **New > Blueprint**, connec
 service is first created. Never commit them.
 
 The free instance sleeps after 15 minutes idle, and the next request then takes about a minute.
-When real traffic shows up, pick a paid instance in `render.yaml`; no code change needed.
+When real traffic shows up, pick a paid instance in the service's settings on Render, and make the same
+change in `render.yaml`, which the running service doesn't follow.
 
 ### Admin actions
 
@@ -149,10 +150,10 @@ curl -X PATCH https://<host>/admin/coaches/<coachId>/verification \
 go run ./cmd/seed
 ```
 
-Inserts the same 7 categories / 10 coaches / 2 coachees / 3 threads the client's mock
+Inserts the same 10 coaches / 2 coachees / 3 threads the client's mock
 repositories used to ship with (`MockCoachRepository.kt`, `MockQueriesRepository.kt`), so the
 app has something realistic to browse against a real backend. Idempotent — checks for one
-known seed row first and no-ops if already seeded. Local/preprod only, never run against prod.
+known seed row first and no-ops if already seeded. The 7 categories come from the migrations. Local/preprod only, never run against prod.
 Seeded identities are fake (`clerk_user_id` like `seed_clerk_c1`, no real Clerk account behind
 them) — you can't sign in as them through the app, they're for browsing/read-path testing only.
 
