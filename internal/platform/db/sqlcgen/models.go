@@ -30,6 +30,7 @@ type Booking struct {
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 	RemindedAt       pgtype.Timestamptz `json:"reminded_at"`
+	ReviewAskedAt    pgtype.Timestamptz `json:"review_asked_at"`
 }
 
 type BookingDaysOff struct {

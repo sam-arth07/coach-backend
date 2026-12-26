@@ -551,6 +551,42 @@ func (q *Queries) MarkReminded(ctx context.Context, notice pgtype.Interval) ([]u
 	return items, nil
 }
 
+const markReviewAsked = `-- name: MarkReviewAsked :many
+UPDATE bookings b SET review_asked_at = now()
+WHERE b.status = 'CONFIRMED' AND b.review_asked_at IS NULL
+  AND b.ends_at <= now() AND b.ends_at > now() - $1::interval
+  AND NOT EXISTS (SELECT 1 FROM reviews r
+                  WHERE r.coach_user_id = b.coach_user_id AND r.coachee_user_id = b.coachee_user_id)
+  AND NOT EXISTS (SELECT 1 FROM bookings earlier
+                  WHERE earlier.coach_user_id = b.coach_user_id AND earlier.coachee_user_id = b.coachee_user_id
+                    AND earlier.review_asked_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM users u
+                  WHERE u.id IN (b.coach_user_id, b.coachee_user_id) AND u.deleted_at IS NOT NULL)
+RETURNING b.id
+`
+
+// Sessions that ended a short while ago. A learner is asked about each coach
+// once, and not at all if they rated them already.
+func (q *Queries) MarkReviewAsked(ctx context.Context, within pgtype.Interval) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, markReviewAsked, within)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec
 INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes)
 VALUES ($1, $2, $3)

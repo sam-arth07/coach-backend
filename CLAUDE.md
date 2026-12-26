@@ -69,7 +69,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   transaction, so interests, bookings and cancellations are covered too. To notify about something that isn't a
   message, call `push.Service.Enqueue` with the transaction. It has its own SQL instead of sqlc, so it can be moved.
 - Session reminders: `booking.Reminders` runs every 5 minutes and notifies both sides once, within the hour before a
-  session. It can only do so while the server is awake: on a free host that slept, the reminder comes late or not at all.
+  session, and asks the learner for a rating after their first session with a coach. It can only do so while the server is awake: on a free host that slept, the reminder comes late or not at all.
 - `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
   (`coachapp://coach/{id}`) and a preview for chat apps. Released apps share this address, so it can't change.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach

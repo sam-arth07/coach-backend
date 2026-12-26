@@ -119,3 +119,46 @@ func TestBothSidesAreRemindedOfASessionOnce(t *testing.T) {
 		t.Errorf("reminded again: %+v", sent)
 	}
 }
+
+func TestLearnerIsAskedToRateACoachOnce(t *testing.T) {
+	a := newAPI(t)
+	c, learner, rated := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Meera")
+	a.registerDevice(c, "coach-phone")
+	a.registerDevice(learner, "learner-phone")
+	a.registerDevice(rated, "rated-phone")
+	slots := a.slots(c)
+	first, second, other, old := a.book(learner, c, slots[0]), a.book(learner, c, slots[1]), a.book(rated, c, slots[2]), a.book(learner, c, slots[3])
+	a.do(rated, "POST", "/coaches/"+c.id.String()+"/reviews", obj{"rating": 5}, http.StatusCreated, nil)
+	end := func(id string, ago time.Duration) {
+		t.Helper()
+		if _, err := a.pool.Exec(t.Context(), `UPDATE bookings SET starts_at = now() - $2::interval - interval '10 minutes',
+			ends_at = now() - $2::interval WHERE id = $1`, id, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sweep := func() []sentPush {
+		t.Helper()
+		if err := a.reminders.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return a.sentPushes()
+	}
+	end(old.ID, 5*time.Hour)
+	end(other.ID, 40*time.Minute)
+	a.sentPushes()
+	if sent := sweep(); len(sent) != 0 {
+		t.Fatalf("asked about a session long ago or a coach who is rated: %+v", sent)
+	}
+
+	end(first.ID, 20*time.Minute)
+	sent := sweep()
+	if len(sent) != 1 || sent[0].device != "learner-phone" || sent[0].Title != "How was your session with Asha?" ||
+		sent[0].Data["bookingId"] != first.ID || sent[0].Data["role"] != "COACHEE" {
+		t.Fatalf("sent = %+v, want one question for the learner", sent)
+	}
+
+	end(second.ID, time.Minute)
+	if sent := sweep(); len(sent) != 0 {
+		t.Errorf("asked again after the next session: %+v", sent)
+	}
+}

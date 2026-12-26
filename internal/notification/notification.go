@@ -70,6 +70,21 @@ func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.Booking
 	return remind(b.CoacheeUserID, "COACHEE", b.CoachName, "your coach")
 }
 
+// SessionEnded implements booking.ReminderSender. The page of a past session,
+// which this opens, has the button to rate the coach.
+func (n *Notifier) SessionEnded(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
+	coach := b.CoachName
+	if coach == "" {
+		coach = "your coach"
+	}
+	return n.push.Enqueue(ctx, tx, b.CoacheeUserID.String(), push.Message{
+		Title:       "How was your session with " + coach + "?",
+		Body:        "Rate it to help other learners choose",
+		CollapseKey: "review-" + b.CoachUserID.String(),
+		Data:        map[string]string{"type": "session", "bookingId": b.ID.String(), "role": "COACHEE"},
+	})
+}
+
 // startsIn needs no time zone, which the server doesn't know for a learner. It
 // is rounded to 5 minutes, since it may be read a little later.
 func startsIn(left time.Duration) string {
