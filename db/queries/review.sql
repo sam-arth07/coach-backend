@@ -32,24 +32,38 @@ VALUES (
 ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE
 SET coachee_name = EXCLUDED.coachee_name,
     rating = EXCLUDED.rating,
-    comment = EXCLUDED.comment
-RETURNING id, coach_user_id, coachee_name, rating, comment, created_at, (xmax = 0)::boolean AS created;
+    comment = EXCLUDED.comment,
+    -- The coach's answer was to what it said before.
+    reply = CASE WHEN reviews.rating = EXCLUDED.rating AND reviews.comment = EXCLUDED.comment THEN reviews.reply END
+RETURNING id, coach_user_id, coachee_name, rating, comment, reply, created_at, (xmax = 0)::boolean AS created;
 
 -- name: GetReviewByCoachee :one
-SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.reply, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
 FROM reviews r
 LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
 WHERE r.coach_user_id = $1 AND r.coachee_user_id = $2;
 
 -- name: ListReviewsByCoach :many
-SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.reply, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
 FROM reviews r
 LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
 WHERE r.coach_user_id = $1
 ORDER BY r.created_at DESC
 LIMIT $2 OFFSET $3;
+
+-- name: SetReviewReply :one
+-- Saves nothing, and returns false, if the review no longer says what the coach read.
+WITH own AS (
+    SELECT o.id, (o.rating = sqlc.arg('rating') AND o.comment = sqlc.arg('comment'))::bool AS unchanged
+    FROM reviews o
+    WHERE o.id = sqlc.arg('id') AND o.coach_user_id = sqlc.arg('coach_user_id')
+    FOR UPDATE
+), saved AS (
+    UPDATE reviews r SET reply = sqlc.narg('reply') FROM own WHERE r.id = own.id AND own.unchanged
+)
+SELECT own.unchanged FROM own;
 
 -- name: CountReviewsByCoach :one
 SELECT COUNT(*) FROM reviews WHERE coach_user_id = $1;

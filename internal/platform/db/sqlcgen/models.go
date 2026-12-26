@@ -194,6 +194,7 @@ type Review struct {
 	Rating        int32              `json:"rating"`
 	Comment       string             `json:"comment"`
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+	Reply         *string            `json:"reply"`
 }
 
 type ReviewsSuperseded struct {

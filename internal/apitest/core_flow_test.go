@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 
@@ -333,6 +334,54 @@ func TestReviewMigrationKeepsDuplicates(t *testing.T) {
 	if got := ratings(); !slices.Equal(got, []int32{1, 4, 5, 5}) {
 		t.Errorf("ratings after down = %v, want all four back", got)
 	}
+}
+
+func TestCoachAnswersAReview(t *testing.T) {
+	a := newAPI(t)
+	c, learner, other := a.newCoach(), a.newLearner("Ravi"), a.newCoach()
+	path := "/coaches/" + c.id.String() + "/reviews"
+	a.do(learner, "POST", "/interests", interestBody(c, "hi"), http.StatusCreated, nil)
+	a.do(learner, "POST", path, obj{"rating": 4, "comment": "Patient"}, http.StatusCreated, nil)
+	got := a.reviews(c)[0]
+	if got.Reply != nil {
+		t.Fatalf("a new review has the answer %q", *got.Reply)
+	}
+	answer := "/me/reviews/" + got.ID + "/reply"
+
+	to := func(rating int, comment, reply string) obj {
+		return obj{"reply": reply, "rating": rating, "comment": comment}
+	}
+
+	a.do(c, "PUT", answer, to(4, "Patient", "  Thank you, Ravi!\n"), http.StatusNoContent, nil)
+	if got := a.reviews(c)[0]; got.Reply == nil || *got.Reply != "Thank you, Ravi!" {
+		t.Errorf("review = %+v, want it answered", got)
+	}
+	// Sending the same review again changes nothing, but a new text needs a new answer.
+	a.do(learner, "POST", path, obj{"rating": 4, "comment": "Patient"}, http.StatusOK, &got)
+	if got.Reply == nil {
+		t.Error("the answer is gone although the review is the same")
+	}
+	a.do(learner, "POST", path, obj{"rating": 1, "comment": "Never on time"}, http.StatusOK, nil)
+	if got := a.reviews(c)[0]; got.Reply != nil {
+		t.Errorf("%q is still the answer to a review that was rewritten", *got.Reply)
+	}
+
+	a.wantCode(c, "PUT", answer, to(4, "Patient", "Thank you!"), http.StatusConflict, "REVIEW_CHANGED")
+	if got := a.reviews(c)[0]; got.Reply != nil {
+		t.Errorf("%q was written for the review as it was before", *got.Reply)
+	}
+	a.do(c, "PUT", answer, to(1, "Never on time", "Sorry about that"), http.StatusNoContent, nil)
+	a.do(c, "PUT", answer, to(1, "Never on time", " "), http.StatusNoContent, nil)
+	if got := a.reviews(c)[0]; got.Reply != nil {
+		t.Errorf("answer after taking it back = %q", *got.Reply)
+	}
+	for _, u := range []*user{learner, other} {
+		a.do(u, "PUT", answer, to(1, "Never on time", "Not mine"), http.StatusNotFound, nil)
+	}
+	a.do(c, "PUT", "/me/reviews/nonsense/reply", to(1, "Never on time", "x"), http.StatusNotFound, nil)
+	a.do(c, "PUT", answer, obj{"reply": "Sorry"}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "PUT", answer, to(1, "Never on time", strings.Repeat("é", 1001)), http.StatusUnprocessableEntity, nil)
+	a.do(nil, "PUT", answer, to(1, "Never on time", "x"), http.StatusUnauthorized, nil)
 }
 
 func TestOwnReviewCanBeReadBack(t *testing.T) {

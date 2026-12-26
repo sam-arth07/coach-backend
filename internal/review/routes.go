@@ -11,5 +11,6 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Use(h.authRepo.Middleware())
 		r.Post("/coaches/{coachId}/reviews", h.createReview)
 		r.Get("/coaches/{coachId}/reviews/mine", h.getMyReview)
+		r.Put("/me/reviews/{reviewId}/reply", h.putReply)
 	})
 }

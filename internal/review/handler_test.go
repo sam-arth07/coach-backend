@@ -48,6 +48,10 @@ func (f *fakeStore) ListReviews(ctx context.Context, coachUserID uuid.UUID, limi
 	return f.listRows, nil
 }
 
+func (f *fakeStore) SetReply(context.Context, sqlcgen.SetReviewReplyParams) error {
+	return nil
+}
+
 func (f *fakeStore) CountReviews(ctx context.Context, coachUserID uuid.UUID) (int64, error) {
 	return f.total, nil
 }
