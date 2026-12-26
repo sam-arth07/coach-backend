@@ -29,6 +29,7 @@ type Booking struct {
 	RequestID        pgtype.UUID        `json:"request_id"`
 	CreatedAt        pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
+	RemindedAt       pgtype.Timestamptz `json:"reminded_at"`
 }
 
 type BookingDaysOff struct {

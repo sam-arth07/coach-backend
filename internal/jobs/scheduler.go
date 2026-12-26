@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"fmt"
 	"log/slog"
 
 	"github.com/robfig/cron/v3"
@@ -13,11 +14,13 @@ import (
 // default parser): minute hour day-of-month month day-of-week.
 const responsivenessCronSpec = "0 3 * * *"
 
-// deletionsCronSpec is this often because a free hosted server sleeps when
+// sweepCronSpec is this often because a free hosted server sleeps when
 // nobody uses it, so a daily job could miss its moment every day.
-const deletionsCronSpec = "@every 5m"
+const sweepCronSpec = "@every 5m"
 
-// Sweeper finishes account deletions. Implemented by internal/account.
+// Sweeper does whatever is due, and nothing if it is called again right after:
+// finishing account deletions (internal/account), reminding people of sessions
+// (internal/booking).
 type Sweeper interface {
 	Sweep(ctx context.Context) error
 }
@@ -26,14 +29,13 @@ type Sweeper interface {
 // robfig/cron so callers (main.go) only deal with Start/Stop lifecycle
 // methods, matching the shape of the http.Server they already manage.
 type Scheduler struct {
-	cron      *cron.Cron
-	job       *ResponsivenessJob
-	deletions Sweeper
+	cron *cron.Cron
+	job  *ResponsivenessJob
 }
 
-func NewScheduler(job *ResponsivenessJob, deletions Sweeper) *Scheduler {
+func NewScheduler(job *ResponsivenessJob, sweepers ...Sweeper) *Scheduler {
 	c := cron.New()
-	s := &Scheduler{cron: c, job: job, deletions: deletions}
+	s := &Scheduler{cron: c, job: job}
 
 	if _, err := c.AddFunc(responsivenessCronSpec, s.runScheduled); err != nil {
 		// AddFunc only fails on a malformed cron spec, which is a build-time
@@ -41,16 +43,18 @@ func NewScheduler(job *ResponsivenessJob, deletions Sweeper) *Scheduler {
 		// fail loudly rather than silently never scheduling the job.
 		panic("jobs: invalid cron spec " + responsivenessCronSpec + ": " + err.Error())
 	}
-	if _, err := c.AddFunc(deletionsCronSpec, s.sweepDeletions); err != nil {
-		panic("jobs: invalid cron spec " + deletionsCronSpec + ": " + err.Error())
+	for _, sweeper := range sweepers {
+		if _, err := c.AddFunc(sweepCronSpec, func() { sweep(sweeper) }); err != nil {
+			panic("jobs: invalid cron spec " + sweepCronSpec + ": " + err.Error())
+		}
 	}
 
 	return s
 }
 
-func (s *Scheduler) sweepDeletions() {
-	if err := s.deletions.Sweep(context.Background()); err != nil {
-		slog.Error("account deletions are not finished yet", "error", err)
+func sweep(s Sweeper) {
+	if err := s.Sweep(context.Background()); err != nil {
+		slog.Error("a sweep failed, the next one tries again", "sweeper", fmt.Sprintf("%T", s), "error", err)
 	}
 }
 

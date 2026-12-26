@@ -521,6 +521,36 @@ func (q *Queries) LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID
 	return err
 }
 
+const markReminded = `-- name: MarkReminded :many
+UPDATE bookings SET reminded_at = now()
+WHERE status = 'CONFIRMED' AND reminded_at IS NULL
+  AND starts_at > now() AND starts_at <= now() + $1::interval
+  AND created_at < starts_at - 2 * $1::interval
+RETURNING id
+`
+
+// Sessions that start within the notice and weren't reminded of yet. Whoever
+// booked one shortly before it starts still remembers it.
+func (q *Queries) MarkReminded(ctx context.Context, notice pgtype.Interval) ([]uuid.UUID, error) {
+	rows, err := q.db.Query(ctx, markReminded, notice)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []uuid.UUID
+	for rows.Next() {
+		var id uuid.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec
 INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes)
 VALUES ($1, $2, $3)

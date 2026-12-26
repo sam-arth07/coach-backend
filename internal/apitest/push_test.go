@@ -2,7 +2,10 @@ package apitest
 
 import (
 	"net/http"
+	"slices"
+	"strings"
 	"testing"
+	"time"
 )
 
 func (a *api) registerDevice(u *user, deviceID string) {
@@ -63,5 +66,56 @@ func TestDeletingAnAccountNotifiesTheOtherSideOnly(t *testing.T) {
 	}
 	if n := a.count("push_devices"); n != 1 {
 		t.Errorf("%d devices, want only the coach's", n)
+	}
+}
+
+func TestBothSidesAreRemindedOfASessionOnce(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	a.registerDevice(c, "coach-phone")
+	a.registerDevice(learner, "learner-phone")
+	slots := a.slots(c)
+	// The last ones, so that moving some to today can't make them overlap.
+	soon, cancelled, tomorrow, justBooked := a.book(learner, c, slots[len(slots)-1]), a.book(learner, c, slots[len(slots)-2]),
+		a.book(learner, c, slots[len(slots)-3]), a.book(learner, c, slots[len(slots)-4])
+	a.do(learner, "POST", "/bookings/"+cancelled.ID+"/cancel", nil, http.StatusOK, nil)
+	move := func(id string, startsIn, bookedAgo time.Duration) {
+		t.Helper()
+		if _, err := a.pool.Exec(t.Context(), `UPDATE bookings SET starts_at = now() + $2::interval,
+			ends_at = now() + $2::interval + interval '10 minutes', created_at = now() - $3::interval WHERE id = $1`,
+			id, startsIn, bookedAgo); err != nil {
+			t.Fatal(err)
+		}
+	}
+	move(soon.ID, 40*time.Minute, 24*time.Hour)
+	move(cancelled.ID, 40*time.Minute, 24*time.Hour)
+	move(tomorrow.ID, 24*time.Hour, 24*time.Hour)
+	move(justBooked.ID, 55*time.Minute, 10*time.Minute)
+	a.sentPushes()
+
+	if err := a.reminders.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	sent := a.sentPushes()
+	slices.SortFunc(sent, func(x, y sentPush) int { return strings.Compare(x.device, y.device) })
+	if len(sent) != 2 {
+		t.Fatalf("%d notifications, want one for each side of one session: %+v", len(sent), sent)
+	}
+	for i, want := range []struct{ device, title, role string }{
+		{"coach-phone", "Session with Ravi", "COACH"},
+		{"learner-phone", "Session with Asha", "COACHEE"},
+	} {
+		p := sent[i]
+		if p.device != want.device || p.Title != want.title || p.Body != "Starts in 40 minutes" ||
+			p.Data["type"] != "session" || p.Data["role"] != want.role || p.Data["bookingId"] != soon.ID {
+			t.Errorf("got %+v, want %+v", p, want)
+		}
+	}
+
+	if err := a.reminders.Sweep(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if sent := a.sentPushes(); len(sent) != 0 {
+		t.Errorf("reminded again: %+v", sent)
 	}
 }
