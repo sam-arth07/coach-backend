@@ -35,6 +35,8 @@ type Querier interface {
 	CountEarlierSummaries(ctx context.Context, bookingID uuid.UUID) (int64, error)
 	// How many ListLearners has on all pages.
 	CountLearners(ctx context.Context, arg CountLearnersParams) (int64, error)
+	CountOpenPracticeTasksOfLearner(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
+	CountPracticeTasks(ctx context.Context, threadID uuid.UUID) (CountPracticeTasksRow, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, arg CountThreadsAsCoachParams) (int64, error)
@@ -61,6 +63,8 @@ type Querier interface {
 	// After that long, the learner has found someone else.
 	DeleteOldFreeTimeAlerts(ctx context.Context) error
 	DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UUID) error
+	DeletePracticeTask(ctx context.Context, id uuid.UUID) error
+	DeletePracticeTasksOfUser(ctx context.Context, userID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
@@ -139,6 +143,10 @@ type Querier interface {
 	GetLearner(ctx context.Context, arg GetLearnerParams) (GetLearnerRow, error)
 	GetMessageByRequestID(ctx context.Context, arg GetMessageByRequestIDParams) (Message, error)
 	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
+	GetPracticeTask(ctx context.Context, id uuid.UUID) (PracticeTask, error)
+	GetPracticeTaskByRequest(ctx context.Context, arg GetPracticeTaskByRequestParams) (PracticeTask, error)
+	// The conversation that tasks belong to, with the names of both sides.
+	GetPracticeThread(ctx context.Context, id uuid.UUID) (GetPracticeThreadRow, error)
 	// What someone's sessions that took place come to, on one side of them. Weeks
 	// begin on Monday in the time zone they ask for. The weeks in a row go on until
 	// a whole week without a session is over.
@@ -165,6 +173,7 @@ type Querier interface {
 	// clock_timestamp(), not now(): the transaction may have waited for the lock.
 	// No row comes back for a request_id this sender already used in the thread.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
+	InsertPracticeTask(ctx context.Context, arg InsertPracticeTaskParams) (PracticeTask, error)
 	InsertSessionDay(ctx context.Context, arg InsertSessionDayParams) error
 	InsertSessionPackage(ctx context.Context, arg InsertSessionPackageParams) error
 	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
@@ -209,6 +218,10 @@ type Querier interface {
 	ListMediaByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListMediaByCoachIDsRow, error)
 	ListMessagesAfter(ctx context.Context, arg ListMessagesAfterParams) ([]Message, error)
 	ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error)
+	// Across all their coaches, the longest waiting first.
+	ListOpenPracticeTasksOfLearner(ctx context.Context, arg ListOpenPracticeTasksOfLearnerParams) ([]ListOpenPracticeTasksOfLearnerRow, error)
+	// What is left to do first, in the order it was given, then what was done last.
+	ListPracticeTasks(ctx context.Context, arg ListPracticeTasksParams) ([]PracticeTask, error)
 	// Raw per-review ratings (rating is a real NOT NULL column, no aggregate) —
 	// Repository averages these in Go per coach_user_id and reports rating=nil
 	// when a coach has zero rows. See the file-level comment for why this isn't
@@ -232,6 +245,9 @@ type Querier interface {
 	// One deletion at a time. Two people who share a session would otherwise cancel
 	// it for each other, and one of them would be refused.
 	LockDeletions(ctx context.Context) error
+	// Makes changes to the tasks of one conversation wait for each other, so that
+	// each sees what the one before did.
+	LockPracticeThread(ctx context.Context, id uuid.UUID) error
 	// Waits for messages and bookings that are being written for this person, which
 	// hold the row FOR KEY SHARE, and makes later ones wait and then see deleted_at.
 	LockUserForDeletion(ctx context.Context, id uuid.UUID) (string, error)
@@ -239,6 +255,8 @@ type Querier interface {
 	// neither can be while the message, or the booking it belongs to, is written.
 	// Run it before anything that locks the conversation.
 	LockUsersForMessage(ctx context.Context, arg LockUsersForMessageParams) ([]bool, error)
+	// How many tasks the coach hasn't heard about yet.
+	MarkDonePracticeTold(ctx context.Context, threadID uuid.UUID) (int64, error)
 	// Sessions that start within the notice and weren't reminded of yet. Whoever
 	// booked or moved one shortly before it starts still remembers it.
 	MarkReminded(ctx context.Context, notice pgtype.Interval) ([]uuid.UUID, error)
@@ -271,6 +289,8 @@ type Querier interface {
 	// Only for a session that has started. is_first is false when it had a summary
 	// already. Leaves updated_at alone, like SetBookingPaid.
 	SetBookingSummary(ctx context.Context, arg SetBookingSummaryParams) (bool, error)
+	// Ticking off a task again keeps the time of the first tick.
+	SetPracticeTaskDone(ctx context.Context, arg SetPracticeTaskDoneParams) (PracticeTask, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
 	// Removes the alerts about these coaches, so nobody is told twice.

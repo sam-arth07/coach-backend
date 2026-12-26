@@ -32,6 +32,7 @@ import (
 	"coach-backend/internal/platform/httpserver"
 	"coach-backend/internal/platform/logger"
 	"coach-backend/internal/platform/storage"
+	"coach-backend/internal/practice"
 	"coach-backend/internal/review"
 	"coach-backend/push"
 )
@@ -101,9 +102,10 @@ func run() error {
 	interestRepo := interest.NewRepository(pool, messagingRepo)
 	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
+	practiceRepo := practice.NewRepository(pool, notifier)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo, notifier)
 	// A package that stores anything about a person belongs in this list.
-	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
+	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, practiceRepo, notifier)
 
 	scheduler := jobs.NewScheduler(jobs.NewResponsivenessJob(pool), accounts, booking.NewReminders(pool, notifier), booking.NewAlerts(bookingRepo, notifier))
 	scheduler.Start()
@@ -127,6 +129,7 @@ func run() error {
 		messaging.NewHandler(messagingRepo, authRepo, photoRefs, bookingRepo),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		learner.NewHandler(learnerRepo, authRepo, photoRefs),
+		practice.NewHandler(practiceRepo, authRepo),
 		notification.NewHandler(pushService, authRepo),
 		admin.NewHandler(pool, cfg.AdminAPIKey),
 	)

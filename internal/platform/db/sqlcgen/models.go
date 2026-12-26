@@ -175,6 +175,16 @@ type Message struct {
 	SuggestedStartsAt pgtype.Timestamptz `json:"suggested_starts_at"`
 }
 
+type PracticeTask struct {
+	ID          uuid.UUID          `json:"id"`
+	ThreadID    uuid.UUID          `json:"thread_id"`
+	Text        string             `json:"text"`
+	RequestID   uuid.UUID          `json:"request_id"`
+	CreatedAt   pgtype.Timestamptz `json:"created_at"`
+	DoneAt      pgtype.Timestamptz `json:"done_at"`
+	CoachToldAt pgtype.Timestamptz `json:"coach_told_at"`
+}
+
 type PushDelivery struct {
 	ID            int64              `json:"id"`
 	DeviceID      string             `json:"device_id"`

@@ -142,6 +142,40 @@ func (n *Notifier) ReviewAnswered(ctx context.Context, tx pgx.Tx, learnerID, coa
 	})
 }
 
+// PracticeAdded implements practice.Notifier. The app opens the tasks of the
+// conversation in "threadId".
+func (n *Notifier) PracticeAdded(ctx context.Context, tx pgx.Tx, t sqlcgen.GetPracticeThreadRow, text string) error {
+	coach := t.CoachName
+	if coach == "" {
+		coach = "Your coach"
+	}
+	return n.push.Enqueue(ctx, tx, t.CoacheeUserID.String(), push.Message{
+		Title:       coach + " gave you something to practise",
+		Body:        text,
+		CollapseKey: "practice-" + t.ID.String(),
+		Data:        map[string]string{"type": "practice", "threadId": t.ID.String(), "role": "COACHEE"},
+	})
+}
+
+// PracticeDone implements practice.Notifier. It opens the same as PracticeAdded,
+// in the coach's view.
+func (n *Notifier) PracticeDone(ctx context.Context, tx pgx.Tx, t sqlcgen.GetPracticeThreadRow, tasks int64) error {
+	learner := t.CoacheeName
+	if learner == "" {
+		learner = "Your coachee"
+	}
+	body := "1 task done"
+	if tasks != 1 {
+		body = fmt.Sprintf("%d tasks done", tasks)
+	}
+	return n.push.Enqueue(ctx, tx, t.CoachUserID.String(), push.Message{
+		Title:       learner + " finished their practice",
+		Body:        body,
+		CollapseKey: "practice-" + t.ID.String(),
+		Data:        map[string]string{"type": "practice", "threadId": t.ID.String(), "role": "COACH"},
+	})
+}
+
 // startsIn needs no time zone, which the server doesn't know for a learner. It
 // is rounded to 5 minutes, since it may be read a little later.
 func startsIn(left time.Duration) string {
