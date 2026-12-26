@@ -8,6 +8,7 @@ import (
 
 	"coach-backend/internal/coach"
 	"coach-backend/internal/coachee"
+	"coach-backend/internal/messaging"
 )
 
 const photoBytes = "\xff\xd8\xff\xe0 not really a photo"
@@ -103,4 +104,35 @@ func TestUploadLinkIsLimited(t *testing.T) {
 	}
 	a.do(nil, "GET", one.Ref, nil, http.StatusNotFound, nil)
 	a.do(nil, "GET", "/media/"+c.id.String()+"/..%2f..%2fsecret", nil, http.StatusNotFound, nil)
+}
+
+func TestThreadShowsThePhotoOfTheOtherPerson(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Meera")
+	id := a.newThread(learner, c).ID
+	if ref := a.threads(c, "coach")[0].PhotoRef; ref != nil {
+		t.Errorf("photo of someone without one = %q", *ref)
+	}
+
+	coachs, learners := a.uploadPhoto(c), a.uploadPhoto(learner)
+	a.do(learner, "PUT", "/me/coachee-profile", obj{"name": "Meera", "photoRef": learners, "location": ""}, http.StatusOK, nil)
+	body := profileBody()
+	body["photoRef"] = coachs
+	a.do(c, "PUT", "/me/coach-profile", body, http.StatusOK, nil)
+	check := func(got *string, want string) {
+		t.Helper()
+		if got == nil || *got != want {
+			t.Errorf("photo = %v, want %q", got, want)
+		}
+	}
+	check(a.threads(c, "coach")[0].PhotoRef, learners)
+	check(a.threads(learner, "coachee")[0].PhotoRef, coachs)
+	var one messaging.QueryThread
+	a.do(c, "GET", "/threads/"+id, nil, http.StatusOK, &one)
+	check(one.PhotoRef, learners)
+
+	a.do(learner, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	if ref := a.threads(c, "coach")[0].PhotoRef; ref != nil {
+		t.Errorf("photo of someone who is gone = %q", *ref)
+	}
 }

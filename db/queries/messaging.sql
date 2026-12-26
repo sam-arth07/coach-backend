@@ -5,6 +5,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id
@@ -29,6 +30,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id
@@ -56,6 +58,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id

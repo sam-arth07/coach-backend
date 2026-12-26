@@ -36,17 +36,22 @@ func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs, 
 	return &Handler{repo: repo, authRepo: authRepo, refs: refs, calendar: calendar}
 }
 
-func toQueryThread(t ThreadWithNames, asCoach bool) QueryThread {
+func (h *Handler) toQueryThread(t ThreadWithNames, asCoach bool) QueryThread {
 	var seenUntil *int64
 	if t.NewestSentAt.Valid && !unreadForViewer(t.UnreadByCoach, t.UnreadByCoachee, !asCoach) {
 		ms := t.NewestSentAt.Time.UnixMilli()
 		seenUntil = &ms
+	}
+	photoKey := t.CoachPhotoRef
+	if asCoach {
+		photoKey = t.CoacheePhotoRef
 	}
 	return QueryThread{
 		ID:                   t.ID.String(),
 		CoachID:              t.CoachUserID.String(),
 		CoachName:            t.CoachName,
 		CoacheeName:          t.CoacheeName,
+		PhotoRef:             h.refs.OptionalURL(photoKey),
 		LastMessagePreview:   t.LastMessagePreview,
 		LastMessageAtEpochMs: t.LastMessageAt.Time.UnixMilli(),
 		Unread:               unreadForViewer(t.UnreadByCoach, t.UnreadByCoachee, asCoach),
@@ -147,7 +152,7 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]QueryThread, len(rows))
 	for i, row := range rows {
-		items[i] = toQueryThread(row, asCoach)
+		items[i] = h.toQueryThread(row, asCoach)
 	}
 	writeJSON(w, http.StatusOK, listResponse[QueryThread]{Items: items, Total: total})
 }
@@ -176,7 +181,7 @@ func (h *Handler) getThread(w http.ResponseWriter, r *http.Request) {
 		apierror.Write(w, r, apierror.ErrForbidden)
 		return
 	}
-	writeJSON(w, http.StatusOK, toQueryThread(thread, isCoach))
+	writeJSON(w, http.StatusOK, h.toQueryThread(thread, isCoach))
 }
 
 // threadStats handles GET /me/threads/stats. Coaches only: it's the summary on
@@ -483,5 +488,5 @@ func (h *Handler) createThread(w http.ResponseWriter, r *http.Request) {
 		status = http.StatusCreated
 	}
 	// The caller is always the coachee here (role-gated above).
-	writeJSON(w, status, toQueryThread(result.Thread, false))
+	writeJSON(w, status, h.toQueryThread(result.Thread, false))
 }
