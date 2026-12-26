@@ -151,6 +151,12 @@ type Querier interface {
 	InsertThreadIfNotExists(ctx context.Context, arg InsertThreadIfNotExistsParams) (uuid.UUID, error)
 	IsAccountBeingDeleted(ctx context.Context, clerkUserID string) (bool, error)
 	ListAccountDeletions(ctx context.Context, before pgtype.Timestamptz) ([]AccountDeletion, error)
+	ListAllBookingHours(ctx context.Context) ([]BookingHour, error)
+	// Sessions and closed times of every coach.
+	ListAllBusyTimes(ctx context.Context, arg ListAllBusyTimesParams) ([]ListAllBusyTimesRow, error)
+	ListAllDaysOff(ctx context.Context) ([]ListAllDaysOffRow, error)
+	// Coaches in the lists who can be booked, for the next free time of each.
+	ListBookableCoaches(ctx context.Context) ([]ListBookableCoachesRow, error)
 	// The weekdays a coach can be booked on. internal/booking owns the table.
 	ListBookableDays(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
 	ListBookingHours(ctx context.Context, coachUserID uuid.UUID) ([]BookingHour, error)

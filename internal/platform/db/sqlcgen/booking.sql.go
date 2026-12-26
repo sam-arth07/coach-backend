@@ -281,6 +281,137 @@ func (q *Queries) InsertDaysOff(ctx context.Context, arg InsertDaysOffParams) er
 	return err
 }
 
+const listAllBookingHours = `-- name: ListAllBookingHours :many
+SELECT coach_user_id, day_of_week, start_minute, end_minute FROM booking_hours
+`
+
+func (q *Queries) ListAllBookingHours(ctx context.Context) ([]BookingHour, error) {
+	rows, err := q.db.Query(ctx, listAllBookingHours)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingHour
+	for rows.Next() {
+		var i BookingHour
+		if err := rows.Scan(
+			&i.CoachUserID,
+			&i.DayOfWeek,
+			&i.StartMinute,
+			&i.EndMinute,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllBusyTimes = `-- name: ListAllBusyTimes :many
+SELECT b.coach_user_id, b.starts_at, b.ends_at FROM bookings b
+WHERE b.status = 'CONFIRMED' AND b.ends_at > $1 AND b.starts_at < $2
+UNION ALL
+SELECT c.coach_user_id, c.starts_at, c.ends_at FROM booking_closed_times c
+WHERE c.ends_at > $1 AND c.starts_at < $2
+`
+
+type ListAllBusyTimesParams struct {
+	FromTime pgtype.Timestamptz `json:"from_time"`
+	ToTime   pgtype.Timestamptz `json:"to_time"`
+}
+
+type ListAllBusyTimesRow struct {
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	StartsAt    pgtype.Timestamptz `json:"starts_at"`
+	EndsAt      pgtype.Timestamptz `json:"ends_at"`
+}
+
+// Sessions and closed times of every coach.
+func (q *Queries) ListAllBusyTimes(ctx context.Context, arg ListAllBusyTimesParams) ([]ListAllBusyTimesRow, error) {
+	rows, err := q.db.Query(ctx, listAllBusyTimes, arg.FromTime, arg.ToTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllBusyTimesRow
+	for rows.Next() {
+		var i ListAllBusyTimesRow
+		if err := rows.Scan(&i.CoachUserID, &i.StartsAt, &i.EndsAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listAllDaysOff = `-- name: ListAllDaysOff :many
+SELECT coach_user_id, to_char(day, 'YYYY-MM-DD')::text AS day FROM booking_days_off WHERE day >= current_date - 1
+`
+
+type ListAllDaysOffRow struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	Day         string    `json:"day"`
+}
+
+func (q *Queries) ListAllDaysOff(ctx context.Context) ([]ListAllDaysOffRow, error) {
+	rows, err := q.db.Query(ctx, listAllDaysOff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListAllDaysOffRow
+	for rows.Next() {
+		var i ListAllDaysOffRow
+		if err := rows.Scan(&i.CoachUserID, &i.Day); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listBookableCoaches = `-- name: ListBookableCoaches :many
+SELECT bs.coach_user_id, bs.time_zone, bs.session_minutes
+FROM booking_settings bs JOIN coach_profiles cp ON cp.user_id = bs.coach_user_id
+WHERE cp.availability_set AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+`
+
+type ListBookableCoachesRow struct {
+	CoachUserID    uuid.UUID `json:"coach_user_id"`
+	TimeZone       string    `json:"time_zone"`
+	SessionMinutes int32     `json:"session_minutes"`
+}
+
+// Coaches in the lists who can be booked, for the next free time of each.
+func (q *Queries) ListBookableCoaches(ctx context.Context) ([]ListBookableCoachesRow, error) {
+	rows, err := q.db.Query(ctx, listBookableCoaches)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListBookableCoachesRow
+	for rows.Next() {
+		var i ListBookableCoachesRow
+		if err := rows.Scan(&i.CoachUserID, &i.TimeZone, &i.SessionMinutes); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listBookingHours = `-- name: ListBookingHours :many
 SELECT coach_user_id, day_of_week, start_minute, end_minute FROM booking_hours WHERE coach_user_id = $1 ORDER BY day_of_week, start_minute
 `

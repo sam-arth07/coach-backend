@@ -108,6 +108,12 @@ func (h *Handler) getSlots(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, slots, err)
 }
 
+// getNextFree handles GET /coaches/next-free, for the lists of coaches. Public like those.
+func (h *Handler) getNextFree(w http.ResponseWriter, r *http.Request) {
+	times, err := h.repo.NextFreeTimes(r.Context())
+	respond(w, r, http.StatusOK, times, err)
+}
+
 type createRequest struct {
 	CoachID         uuid.UUID  `json:"coachId"`
 	StartsAtEpochMs int64      `json:"startsAtEpochMs"`

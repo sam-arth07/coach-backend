@@ -177,6 +177,45 @@ func (a *api) sessionTimes(c *user) booking.Times {
 	return got
 }
 
+func TestNextFreeTimeOfEachCoach(t *testing.T) {
+	a := newAPI(t)
+	c, other, learner := a.newBookableCoach(), a.newBookableCoach(), a.newLearner("Ravi")
+	a.newCoach() // without hours
+	want := func(coaches ...*user) {
+		t.Helper()
+		var list []booking.NextFree
+		a.do(nil, "GET", "/coaches/next-free", nil, http.StatusOK, &list)
+		got := map[string]int64{}
+		for _, n := range list {
+			got[n.CoachID] = n.StartsAtEpochMs
+		}
+		for _, u := range coaches {
+			if first := a.slots(u)[0]; got[u.id.String()] != first {
+				t.Errorf("next free = %d, want the first slot %d", got[u.id.String()], first)
+			}
+		}
+		if len(got) != len(coaches) {
+			t.Errorf("%d coaches have a free time, want %d", len(got), len(coaches))
+		}
+	}
+	want(c, other)
+
+	// One of them gets busy: a session, a closed time, then the next two days off.
+	a.book(learner, c, a.slots(c)[0])
+	want(c, other)
+	a.do(c, "PUT", fmt.Sprintf("/me/session-times/%d", a.slots(c)[0]), obj{"closed": true}, http.StatusOK, nil)
+	want(c, other)
+	hours := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+	hours["daysOff"] = []string{time.Now().AddDate(0, 0, 1).Format(time.DateOnly), time.Now().AddDate(0, 0, 2).Format(time.DateOnly)}
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+	want(c, other)
+
+	if _, err := a.pool.Exec(t.Context(), `UPDATE coach_profiles SET availability_set = false WHERE user_id = $1`, other.id); err != nil {
+		t.Fatal(err)
+	}
+	want(c)
+}
+
 func TestCoachClosesASingleTime(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
