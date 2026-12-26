@@ -243,7 +243,8 @@ type Querier interface {
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
 	// Repeating it keeps the time it was first noted. Leaves updated_at alone, which
-	// MarkReminded takes for the learner's last change. Changes nothing when the session was cancelled.
+	// MarkReminded takes for the learner's last change. A cancelled session
+	// can't become paid, but the note can be taken back once the money was returned.
 	SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)

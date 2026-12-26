@@ -921,7 +921,7 @@ func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
 const setBookingPaid = `-- name: SetBookingPaid :execrows
 UPDATE bookings
 SET paid_at = CASE WHEN $1::boolean THEN COALESCE(paid_at, now()) END
-WHERE id = $2 AND status = 'CONFIRMED'
+WHERE id = $2 AND (status = 'CONFIRMED' OR NOT $1::boolean)
 `
 
 type SetBookingPaidParams struct {
@@ -930,7 +930,8 @@ type SetBookingPaidParams struct {
 }
 
 // Repeating it keeps the time it was first noted. Leaves updated_at alone, which
-// MarkReminded takes for the learner's last change. Changes nothing when the session was cancelled.
+// MarkReminded takes for the learner's last change. A cancelled session
+// can't become paid, but the note can be taken back once the money was returned.
 func (q *Queries) SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error) {
 	result, err := q.db.Exec(ctx, setBookingPaid, arg.Paid, arg.ID)
 	if err != nil {

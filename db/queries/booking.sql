@@ -159,10 +159,11 @@ WHERE c.ends_at > sqlc.arg('from_time') AND c.starts_at < sqlc.arg('to_time');
 
 -- name: SetBookingPaid :execrows
 -- Repeating it keeps the time it was first noted. Leaves updated_at alone, which
--- MarkReminded takes for the learner's last change. Changes nothing when the session was cancelled.
+-- MarkReminded takes for the learner's last change. A cancelled session
+-- can't become paid, but the note can be taken back once the money was returned.
 UPDATE bookings
 SET paid_at = CASE WHEN sqlc.arg('paid')::boolean THEN COALESCE(paid_at, now()) END
-WHERE id = sqlc.arg('id') AND status = 'CONFIRMED';
+WHERE id = sqlc.arg('id') AND (status = 'CONFIRMED' OR NOT sqlc.arg('paid')::boolean);
 
 -- name: ListUnpaidBookings :many
 -- A coach's sessions that took place and weren't noted as paid, latest first.

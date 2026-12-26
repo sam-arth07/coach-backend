@@ -655,6 +655,12 @@ func TestCoachNotesWhatWasPaid(t *testing.T) {
 		t.Error("the note can't be taken back")
 	}
 
+	// Paid in advance, then cancelled and paid back.
+	a.do(learner, "POST", "/bookings/"+ahead.ID+"/cancel", nil, http.StatusOK, nil)
+	if b := paid(ahead.ID, false); b.Paid {
+		t.Error("the note stays after the money was returned")
+	}
+
 	a.wantCode(c, "PUT", "/bookings/"+off.ID+"/paid", obj{"paid": true}, http.StatusConflict, "SESSION_CANCELLED")
 	a.do(c, "PUT", "/bookings/"+ahead.ID+"/paid", obj{}, http.StatusUnprocessableEntity, nil)
 	a.do(learner, "PUT", "/bookings/"+ahead.ID+"/paid", obj{"paid": true}, http.StatusForbidden, nil)
