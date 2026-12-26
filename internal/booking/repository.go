@@ -252,6 +252,19 @@ func (r *Repository) freeSlots(ctx context.Context, coachID uuid.UUID, moving *i
 	return out, nil
 }
 
+// SuggestionText implements messaging.Calendar. It doesn't hold the time: until
+// this learner books it, others can.
+func (r *Repository) SuggestionText(ctx context.Context, coachID uuid.UUID, startsAt time.Time) (string, error) {
+	s, err := r.getSchedule(ctx, coachID, nil)
+	if err != nil {
+		return "", err
+	}
+	if s == nil || !slices.ContainsFunc(s.slots, startsAt.Equal) {
+		return "", errSlotTaken
+	}
+	return "How about " + sessionTime(startsAt, s.loc) + "?", nil
+}
+
 // request is a coachee booking a session. DeliveryMode may be empty when
 // the coach offers only one.
 type request struct {

@@ -421,3 +421,37 @@ func TestBookingNeedsAPlaceTheCoachOffers(t *testing.T) {
 	body["startsAtEpochMs"] = free[1]
 	a.do(learner, "POST", "/bookings", body, http.StatusUnprocessableEntity, nil)
 }
+
+func TestCoachSuggestsATimeInTheChat(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	path := "/threads/" + th.ID + "/messages"
+	startsAt := a.slots(c)[3]
+
+	suggestion := obj{"suggestedStartsAtEpochMs": startsAt, "requestId": uuid.NewString()}
+	a.do(c, "POST", path, suggestion, http.StatusCreated, nil)
+
+	msgs := a.messagesAfter(learner, th.ID, "")
+	got := msgs[len(msgs)-1]
+	if got.SuggestedStartsAtEpochMs == nil || *got.SuggestedStartsAtEpochMs != startsAt || !got.SenderIsCoach {
+		t.Fatalf("learner sees %+v, want a suggestion for %d", got, startsAt)
+	}
+	if !strings.HasPrefix(got.Text, "How about ") || !strings.HasSuffix(got.Text, " IST?") {
+		t.Errorf("text = %q", got.Text)
+	}
+	if msgs[0].SuggestedStartsAtEpochMs != nil {
+		t.Errorf("a text suggests %d", *msgs[0].SuggestedStartsAtEpochMs)
+	}
+
+	// It is free until someone books it, and can't be suggested after that.
+	a.book(learner, c, startsAt)
+	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusConflict, "SLOT_TAKEN")
+	// A retry of the one that was sent is still answered with it.
+	a.do(c, "POST", path, suggestion, http.StatusOK, nil)
+
+	free := a.slots(c)[0]
+	a.do(learner, "POST", path, obj{"suggestedStartsAtEpochMs": free}, http.StatusForbidden, nil)
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": free, "text": "Free then?"}, http.StatusUnprocessableEntity, nil)
+	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": free + 60_000}, http.StatusConflict, "SLOT_TAKEN")
+}
