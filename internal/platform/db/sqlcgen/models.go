@@ -137,6 +137,13 @@ type Interest struct {
 	RequestID     pgtype.UUID        `json:"request_id"`
 }
 
+type LearnerNote struct {
+	CoachUserID   uuid.UUID          `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID          `json:"coachee_user_id"`
+	Text          string             `json:"text"`
+	UpdatedAt     pgtype.Timestamptz `json:"updated_at"`
+}
+
 type Message struct {
 	ID            uuid.UUID          `json:"id"`
 	ThreadID      uuid.UUID          `json:"thread_id"`

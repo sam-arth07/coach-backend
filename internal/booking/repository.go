@@ -226,7 +226,14 @@ func (r *Repository) FreeSlots(ctx context.Context, coachID uuid.UUID) (Slots, e
 
 // SlotsToMove lists the other times a session can have.
 func (r *Repository) SlotsToMove(ctx context.Context, b sqlcgen.BookingDetail) (Slots, error) {
+	if !canMove(b) {
+		return Slots{}, errCannotMove
+	}
 	return r.freeSlots(ctx, b.CoachUserID, timeOf(b))
+}
+
+func canMove(b sqlcgen.BookingDetail) bool {
+	return b.Status != cancelled && b.StartsAt.Time.After(time.Now())
 }
 
 func timeOf(b sqlcgen.BookingDetail) *interval { return &interval{b.StartsAt.Time, b.EndsAt.Time} }
@@ -414,7 +421,7 @@ func (r *Repository) Move(ctx context.Context, b sqlcgen.BookingDetail, startsAt
 	if isThere(b) {
 		return b, nil
 	}
-	if b.Status == cancelled || !b.StartsAt.Time.After(time.Now()) {
+	if !canMove(b) {
 		return sqlcgen.BookingDetail{}, errCannotMove
 	}
 	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b))
