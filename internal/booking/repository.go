@@ -246,6 +246,10 @@ func (r *Repository) withoutClosed(ctx context.Context, coachID uuid.UUID, slots
 // Times lists a coach's own times that aren't booked, closed ones included.
 func (r *Repository) Times(ctx context.Context, coachID uuid.UUID) (Times, error) {
 	out := Times{Times: []Time{}}
+	// Someone who has no profile yet has no hours either, which isn't an error here.
+	if hours, err := r.GetHours(ctx, coachID); err != nil || len(hours.Windows) == 0 {
+		return out, err
+	}
 	s, err := r.getSchedule(ctx, coachID, nil)
 	if err != nil || s == nil {
 		return out, err

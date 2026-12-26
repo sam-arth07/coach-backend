@@ -219,8 +219,10 @@ func TestCoachClosesASingleTime(t *testing.T) {
 	a.do(c, "PUT", path, obj{}, http.StatusUnprocessableEntity, nil)
 	a.do(c, "PUT", "/me/session-times/soon", obj{"closed": true}, http.StatusUnprocessableEntity, nil)
 	a.do(learner, "GET", "/me/session-times", nil, http.StatusForbidden, nil)
-	if got := a.sessionTimes(a.newCoach()); got.Times == nil || len(got.Times) != 0 {
-		t.Errorf("times of a coach without hours = %+v", got)
+	for name, u := range map[string]*user{"hours": a.newCoach(), "a profile": a.newUser("COACH")} {
+		if got := a.sessionTimes(u); got.Times == nil || len(got.Times) != 0 {
+			t.Errorf("times of a coach without %s = %+v", name, got)
+		}
 	}
 }
 
