@@ -124,7 +124,7 @@ func run() error {
 		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interestRepo, authRepo),
 		review.NewHandler(reviewRepo, authRepo),
-		messaging.NewHandler(messagingRepo, authRepo, photoRefs),
+		messaging.NewHandler(messagingRepo, authRepo, photoRefs, bookingRepo),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		learner.NewHandler(learnerRepo, authRepo),
 		notification.NewHandler(pushService, authRepo),

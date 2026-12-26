@@ -145,14 +145,15 @@ type LearnerNote struct {
 }
 
 type Message struct {
-	ID            uuid.UUID          `json:"id"`
-	ThreadID      uuid.UUID          `json:"thread_id"`
-	SenderIsCoach bool               `json:"sender_is_coach"`
-	Text          string             `json:"text"`
-	SentAt        pgtype.Timestamptz `json:"sent_at"`
-	Seq           int64              `json:"seq"`
-	RequestID     pgtype.UUID        `json:"request_id"`
-	PhotoKey      *string            `json:"photo_key"`
+	ID                uuid.UUID          `json:"id"`
+	ThreadID          uuid.UUID          `json:"thread_id"`
+	SenderIsCoach     bool               `json:"sender_is_coach"`
+	Text              string             `json:"text"`
+	SentAt            pgtype.Timestamptz `json:"sent_at"`
+	Seq               int64              `json:"seq"`
+	RequestID         pgtype.UUID        `json:"request_id"`
+	PhotoKey          *string            `json:"photo_key"`
+	SuggestedStartsAt pgtype.Timestamptz `json:"suggested_starts_at"`
 }
 
 type PushDelivery struct {

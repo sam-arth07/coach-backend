@@ -33,8 +33,11 @@ type QueryMessage struct {
 	SenderIsCoach bool   `json:"senderIsCoach"`
 	Text          string `json:"text"`
 	// PhotoRef is set on a photo. Text then only says that it is one.
-	PhotoRef      *string `json:"photoRef"`
-	SentAtEpochMs int64   `json:"sentAtEpochMs"`
+	PhotoRef *string `json:"photoRef"`
+	// SuggestedStartsAtEpochMs is set when the coach proposes a session at that
+	// time. It may have been booked since. Text says the same in words.
+	SuggestedStartsAtEpochMs *int64 `json:"suggestedStartsAtEpochMs"`
+	SentAtEpochMs            int64  `json:"sentAtEpochMs"`
 }
 
 // ThreadStats is the coach home's summary of all their conversations.

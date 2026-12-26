@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"slices"
+	"time"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -226,10 +227,11 @@ func (r *Repository) CoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 	return stats, nil
 }
 
-// Body is what a message consists of: a text or a photo.
+// Body is what a message consists of: a text, a photo or a suggested time.
 type Body struct {
-	text     string
-	photoKey *string
+	text        string
+	photoKey    *string
+	suggestedAt pgtype.Timestamptz
 }
 
 func TextBody(text string) Body { return Body{text: text} }
@@ -237,6 +239,12 @@ func TextBody(text string) Body { return Body{text: text} }
 // PhotoBody takes the photo's storage key. The text is the preview and the
 // notification, and all that remains once the sender's photos are deleted.
 func PhotoBody(key string) Body { return Body{text: "📷 Photo", photoKey: &key} }
+
+// SuggestionBody proposes a session at startsAt. text says the same in words, for
+// the preview, the notification and apps that don't show suggestions.
+func SuggestionBody(startsAt time.Time, text string) Body {
+	return Body{text: text, suggestedAt: pgtype.Timestamptz{Time: startsAt, Valid: true}}
+}
 
 // SendMessage adds a message to an existing thread. senderIsCoach must already
 // have been derived via participantRole from the caller's session, never taken
@@ -305,11 +313,12 @@ func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid
 		return sqlcgen.Message{}, fmt.Errorf("update thread: %w", err)
 	}
 	msg, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
-		ThreadID:      threadID,
-		SenderIsCoach: senderIsCoach,
-		Text:          body.text,
-		PhotoKey:      body.photoKey,
-		RequestID:     requestID,
+		ThreadID:          threadID,
+		SenderIsCoach:     senderIsCoach,
+		Text:              body.text,
+		PhotoKey:          body.photoKey,
+		SuggestedStartsAt: body.suggestedAt,
+		RequestID:         requestID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return sqlcgen.Message{}, errAlreadySent
