@@ -139,6 +139,10 @@ type Querier interface {
 	GetLearner(ctx context.Context, arg GetLearnerParams) (GetLearnerRow, error)
 	GetMessageByRequestID(ctx context.Context, arg GetMessageByRequestIDParams) (Message, error)
 	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
+	// What someone's sessions that took place come to, on one side of them. Weeks
+	// begin on Monday in the time zone they ask for. The weeks in a row go on until
+	// a whole week without a session is over.
+	GetProgress(ctx context.Context, arg GetProgressParams) (GetProgressRow, error)
 	GetReviewByCoachee(ctx context.Context, arg GetReviewByCoacheeParams) (GetReviewByCoacheeRow, error)
 	GetThreadByID(ctx context.Context, id uuid.UUID) (Thread, error)
 	GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThreadIDByCoachAndCoacheeParams) (uuid.UUID, error)

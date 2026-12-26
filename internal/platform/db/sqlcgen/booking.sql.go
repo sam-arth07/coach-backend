@@ -313,6 +313,59 @@ func (q *Queries) GetEarnings(ctx context.Context, coachUserID uuid.UUID) (GetEa
 	return i, err
 }
 
+const getProgress = `-- name: GetProgress :one
+WITH done AS (
+    SELECT starts_at, ends_at, CASE WHEN $1::boolean THEN coachee_user_id ELSE coach_user_id END AS other_user_id,
+           date_trunc('week', starts_at AT TIME ZONE $2::text)::date AS week
+    FROM bookings
+    WHERE CASE WHEN $1::boolean THEN coach_user_id ELSE coachee_user_id END = $3::uuid
+      AND status = 'CONFIRMED' AND ends_at <= now()
+), weeks AS (
+    -- Weeks that follow each other all get the same last_week.
+    SELECT week, (week + 7 * (row_number() OVER (ORDER BY week DESC) - 1)::int) AS last_week
+    FROM (SELECT DISTINCT week FROM done) d
+), this_week AS (
+    SELECT date_trunc('week', now() AT TIME ZONE $2::text)::date AS week
+)
+SELECT (SELECT count(*) FROM done) AS sessions,
+       (SELECT COALESCE(sum(extract(epoch FROM ends_at - starts_at)) / 60, 0)::bigint FROM done) AS minutes,
+       (SELECT count(DISTINCT other_user_id) FROM done) AS people,
+       (SELECT count(*) FROM weeks
+        WHERE last_week = (SELECT max(week) FROM weeks) AND last_week >= t.week - 7) AS weeks_in_a_row,
+       EXISTS (SELECT 1 FROM weeks WHERE week = t.week) AS had_session_this_week
+FROM this_week t
+`
+
+type GetProgressParams struct {
+	AsCoach  bool      `json:"as_coach"`
+	TimeZone string    `json:"time_zone"`
+	UserID   uuid.UUID `json:"user_id"`
+}
+
+type GetProgressRow struct {
+	Sessions           int64 `json:"sessions"`
+	Minutes            int64 `json:"minutes"`
+	People             int64 `json:"people"`
+	WeeksInARow        int64 `json:"weeks_in_a_row"`
+	HadSessionThisWeek bool  `json:"had_session_this_week"`
+}
+
+// What someone's sessions that took place come to, on one side of them. Weeks
+// begin on Monday in the time zone they ask for. The weeks in a row go on until
+// a whole week without a session is over.
+func (q *Queries) GetProgress(ctx context.Context, arg GetProgressParams) (GetProgressRow, error) {
+	row := q.db.QueryRow(ctx, getProgress, arg.AsCoach, arg.TimeZone, arg.UserID)
+	var i GetProgressRow
+	err := row.Scan(
+		&i.Sessions,
+		&i.Minutes,
+		&i.People,
+		&i.WeeksInARow,
+		&i.HadSessionThisWeek,
+	)
+	return i, err
+}
+
 const hasFreeTimeAlert = `-- name: HasFreeTimeAlert :one
 SELECT EXISTS (SELECT 1 FROM free_time_alerts WHERE coachee_user_id = $1 AND coach_user_id = $2)
 `
