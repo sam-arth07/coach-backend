@@ -105,6 +105,18 @@ type Earnings struct {
 	MonthAmount   int64 `json:"monthAmount"`
 }
 
+// Progress is what someone has achieved, as a coach or as a learner. Only
+// sessions that took place count.
+type Progress struct {
+	Sessions int64 `json:"sessions"`
+	Minutes  int64 `json:"minutes"`
+	// People are the learners of a coach, or the coaches of a learner.
+	People int64 `json:"people"`
+	// WeeksInARow goes on through the current week, also while HadSessionThisWeek is false.
+	WeeksInARow        int64 `json:"weeksInARow"`
+	HadSessionThisWeek bool  `json:"hadSessionThisWeek"`
+}
+
 func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 	location := ""
 	if b.DeliveryMode == inPerson {
@@ -136,13 +148,23 @@ const (
 
 var sessionLengths = []int{30, 45, 60, 90}
 
-// validateHours checks what a coach sent, and puts the windows and days in order.
-func validateHours(h *Hours) error {
-	if h.TimeZone == nil || *h.TimeZone == "" || *h.TimeZone == "Local" {
+func validateTimeZone(name string) error {
+	if name == "" || name == "Local" {
 		return apierror.Validation("timeZone is required")
 	}
-	if _, err := time.LoadLocation(*h.TimeZone); err != nil {
+	if _, err := time.LoadLocation(name); err != nil {
 		return apierror.Validation("timeZone is not a known time zone")
+	}
+	return nil
+}
+
+// validateHours checks what a coach sent, and puts the windows and days in order.
+func validateHours(h *Hours) error {
+	if h.TimeZone == nil {
+		return apierror.Validation("timeZone is required")
+	}
+	if err := validateTimeZone(*h.TimeZone); err != nil {
+		return err
 	}
 	if h.SessionMinutes == nil || !slices.Contains(sessionLengths, *h.SessionMinutes) {
 		return apierror.Validation("sessionMinutes must be 30, 45, 60 or 90")

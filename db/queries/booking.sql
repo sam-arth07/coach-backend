@@ -212,6 +212,31 @@ CROSS JOIN (
 ) m
 WHERE b.coach_user_id = $1 AND b.status = 'CONFIRMED' AND NOT b.upcoming;
 
+-- name: GetProgress :one
+-- What someone's sessions that took place come to, on one side of them. Weeks
+-- begin on Monday in the time zone they ask for. The weeks in a row go on until
+-- a whole week without a session is over.
+WITH done AS (
+    SELECT starts_at, ends_at, CASE WHEN sqlc.arg('as_coach')::boolean THEN coachee_user_id ELSE coach_user_id END AS other_user_id,
+           date_trunc('week', starts_at AT TIME ZONE sqlc.arg('time_zone')::text)::date AS week
+    FROM bookings
+    WHERE CASE WHEN sqlc.arg('as_coach')::boolean THEN coach_user_id ELSE coachee_user_id END = sqlc.arg('user_id')::uuid
+      AND status = 'CONFIRMED' AND ends_at <= now()
+), weeks AS (
+    -- Weeks that follow each other all get the same last_week.
+    SELECT week, (week + 7 * (row_number() OVER (ORDER BY week DESC) - 1)::int) AS last_week
+    FROM (SELECT DISTINCT week FROM done) d
+), this_week AS (
+    SELECT date_trunc('week', now() AT TIME ZONE sqlc.arg('time_zone')::text)::date AS week
+)
+SELECT (SELECT count(*) FROM done) AS sessions,
+       (SELECT COALESCE(sum(extract(epoch FROM ends_at - starts_at)) / 60, 0)::bigint FROM done) AS minutes,
+       (SELECT count(DISTINCT other_user_id) FROM done) AS people,
+       (SELECT count(*) FROM weeks
+        WHERE last_week = (SELECT max(week) FROM weeks) AND last_week >= t.week - 7) AS weeks_in_a_row,
+       EXISTS (SELECT 1 FROM weeks WHERE week = t.week) AS had_session_this_week
+FROM this_week t;
+
 -- name: AddFreeTimeAlert :exec
 -- Asking again starts the time it is kept for from the beginning.
 INSERT INTO free_time_alerts (coachee_user_id, coach_user_id) VALUES ($1, $2)

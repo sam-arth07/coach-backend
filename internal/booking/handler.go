@@ -176,9 +176,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 // a coach has a list of unpaid ones.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
-	role := map[string]string{"coach": "COACH", "coachee": "COACHEE"}[query.Get("as")]
-	if role == "" {
-		apierror.Write(w, r, apierror.Validation("as must be 'coach' or 'coachee'"))
+	role, ok := roleAs(w, r)
+	if !ok {
 		return
 	}
 	when := query.Get("when")
@@ -264,6 +263,25 @@ func (h *Handler) getEarnings(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, earnings, err)
 }
 
+// getProgress handles GET /me/progress?as=coach|coachee&timeZone=.
+func (h *Handler) getProgress(w http.ResponseWriter, r *http.Request) {
+	role, ok := roleAs(w, r)
+	if !ok {
+		return
+	}
+	u, ok := caller(w, r, role)
+	if !ok {
+		return
+	}
+	timeZone := r.URL.Query().Get("timeZone")
+	if err := validateTimeZone(timeZone); err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	progress, err := h.repo.Progress(r.Context(), u.ID, role == "COACH", timeZone)
+	respond(w, r, http.StatusOK, progress, err)
+}
+
 // getSlotsToMove handles GET /bookings/{id}/slots.
 func (h *Handler) getSlotsToMove(w http.ResponseWriter, r *http.Request) {
 	if b, ok := h.movableBooking(w, r); ok {
@@ -322,6 +340,15 @@ func (h *Handler) participantBooking(w http.ResponseWriter, r *http.Request) (b 
 		return b, false, false
 	}
 	return b, u.ID == b.CoachUserID, true
+}
+
+// roleAs reads which side of their sessions the caller asks about.
+func roleAs(w http.ResponseWriter, r *http.Request) (string, bool) {
+	role, ok := map[string]string{"coach": "COACH", "coachee": "COACHEE"}[r.URL.Query().Get("as")]
+	if !ok {
+		apierror.Write(w, r, apierror.Validation("as must be 'coach' or 'coachee'"))
+	}
+	return role, ok
 }
 
 func caller(w http.ResponseWriter, r *http.Request, role string) (auth.User, bool) {
