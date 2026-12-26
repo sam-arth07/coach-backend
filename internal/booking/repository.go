@@ -232,7 +232,9 @@ func (r *Repository) SlotsToMove(ctx context.Context, b sqlcgen.BookingDetail) (
 	return r.freeSlots(ctx, b.CoachUserID, timeOf(b))
 }
 
-func canMove(b sqlcgen.BookingDetail) bool { return b.Status != cancelled && b.StartsAt.Time.After(time.Now()) }
+func canMove(b sqlcgen.BookingDetail) bool {
+	return b.Status != cancelled && b.StartsAt.Time.After(time.Now())
+}
 
 func timeOf(b sqlcgen.BookingDetail) *interval { return &interval{b.StartsAt.Time, b.EndsAt.Time} }
 

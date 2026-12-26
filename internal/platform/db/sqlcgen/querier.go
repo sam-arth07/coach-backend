@@ -47,6 +47,8 @@ type Querier interface {
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteLearnerNote(ctx context.Context, arg DeleteLearnerNoteParams) error
+	DeleteLearnerNotesOfUser(ctx context.Context, userID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
@@ -118,6 +120,8 @@ type Querier interface {
 	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
 	GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error)
+	// The learner of a conversation as its coach sees them. No row for anyone else.
+	GetLearner(ctx context.Context, arg GetLearnerParams) (GetLearnerRow, error)
 	GetMessageByRequestID(ctx context.Context, arg GetMessageByRequestIDParams) (Message, error)
 	GetMessageSeq(ctx context.Context, arg GetMessageSeqParams) (int64, error)
 	GetReviewByCoachee(ctx context.Context, arg GetReviewByCoacheeParams) (GetReviewByCoacheeRow, error)
@@ -219,6 +223,7 @@ type Querier interface {
 	MoveBooking(ctx context.Context, arg MoveBookingParams) (int64, error)
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
+	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)

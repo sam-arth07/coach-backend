@@ -74,6 +74,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   session, and asks the learner for a rating after their first session with a coach. It can only do so while the server is awake: on a free host that slept, the reminder comes late or not at all.
 - `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
   (`coachapp://coach/{id}`) and a preview for chat apps. Released apps share this address, so it can't change.
+- What a coach knows about a learner (`/me/learners/{threadId}`, `internal/learner`): sessions so far and the coach's own
+  note. Nobody else can read the note, the learner included, and it goes when either account is deleted.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach
   stays in it with `acceptingRequests` false.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
