@@ -73,7 +73,7 @@ func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx, q *sqlcgen.Que
 
 // GetHours returns a coach's hours, empty if they never set any.
 func (r *Repository) GetHours(ctx context.Context, coachID uuid.UUID) (Hours, error) {
-	hours := Hours{Windows: []Window{}}
+	hours := Hours{Windows: []Window{}, DaysOff: []string{}}
 	settings, err := r.q.GetBookingSettings(ctx, coachID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return hours, nil
@@ -90,6 +90,21 @@ func (r *Repository) GetHours(ctx context.Context, coachID uuid.UUID) (Hours, er
 	}
 	for _, row := range rows {
 		hours.Windows = append(hours.Windows, Window{Day: row.DayOfWeek, StartMinute: int(row.StartMinute), EndMinute: int(row.EndMinute)})
+	}
+
+	loc, err := time.LoadLocation(settings.TimeZone)
+	if err != nil {
+		return Hours{}, fmt.Errorf("load time zone: %w", err)
+	}
+	daysOff, err := r.q.ListDaysOff(ctx, coachID)
+	if err != nil {
+		return Hours{}, fmt.Errorf("list days off: %w", err)
+	}
+	today := time.Now().In(loc).Format(time.DateOnly)
+	for _, day := range daysOff {
+		if day >= today {
+			hours.DaysOff = append(hours.DaysOff, day)
+		}
 	}
 	return hours, nil
 }
@@ -111,6 +126,14 @@ func (r *Repository) SetHours(ctx context.Context, coachID uuid.UUID, hours Hour
 		}
 		if err := q.DeleteBookingHours(ctx, coachID); err != nil {
 			return fmt.Errorf("delete booking hours: %w", err)
+		}
+		if hours.DaysOff != nil {
+			if err := q.DeleteDaysOff(ctx, coachID); err != nil {
+				return fmt.Errorf("delete days off: %w", err)
+			}
+			if err := q.InsertDaysOff(ctx, sqlcgen.InsertDaysOffParams{CoachUserID: coachID, Days: hours.DaysOff}); err != nil {
+				return fmt.Errorf("insert days off: %w", err)
+			}
 		}
 		var days []string
 		for _, w := range hours.Windows {
@@ -180,7 +203,7 @@ func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID) (*sched
 	length := time.Duration(*hours.SessionMinutes) * time.Minute
 	return &schedule{
 		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession,
-		slots: freeSlots(now, loc, length, windows, taken),
+		slots: freeSlots(now, loc, length, windows, hours.DaysOff, taken),
 	}, nil
 }
 

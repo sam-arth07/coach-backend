@@ -99,6 +99,15 @@ func (q *Queries) DeleteBookingSettings(ctx context.Context, coachUserID uuid.UU
 	return err
 }
 
+const deleteDaysOff = `-- name: DeleteDaysOff :exec
+DELETE FROM booking_days_off WHERE coach_user_id = $1
+`
+
+func (q *Queries) DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteDaysOff, coachUserID)
+	return err
+}
+
 const getBookableCoach = `-- name: GetBookableCoach :one
 SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1
 `
@@ -229,6 +238,21 @@ func (q *Queries) InsertBookingHours(ctx context.Context, arg InsertBookingHours
 		arg.StartMinute,
 		arg.EndMinute,
 	)
+	return err
+}
+
+const insertDaysOff = `-- name: InsertDaysOff :exec
+INSERT INTO booking_days_off (coach_user_id, day)
+SELECT $1::uuid, d::date FROM unnest($2::text[]) AS d
+`
+
+type InsertDaysOffParams struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	Days        []string  `json:"days"`
+}
+
+func (q *Queries) InsertDaysOff(ctx context.Context, arg InsertDaysOffParams) error {
+	_, err := q.db.Exec(ctx, insertDaysOff, arg.CoachUserID, arg.Days)
 	return err
 }
 
@@ -419,6 +443,30 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			return nil, err
 		}
 		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listDaysOff = `-- name: ListDaysOff :many
+SELECT to_char(day, 'YYYY-MM-DD')::text AS day FROM booking_days_off WHERE coach_user_id = $1 ORDER BY day
+`
+
+func (q *Queries) ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]string, error) {
+	rows, err := q.db.Query(ctx, listDaysOff, coachUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var day string
+		if err := rows.Scan(&day); err != nil {
+			return nil, err
+		}
+		items = append(items, day)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err

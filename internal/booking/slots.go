@@ -27,14 +27,17 @@ func (i interval) overlaps(o interval) bool {
 
 // freeSlots lists the start of every session that can be booked now, soonest
 // first. Windows are cut into back-to-back sessions of the given length, and
-// the ones that overlap taken are left out.
-func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows []window, taken []interval) []time.Time {
+// the ones that overlap taken or are on a day off are left out.
+func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows []window, daysOff []string, taken []interval) []time.Time {
 	slots := []time.Time{}
 	earliest := now.Add(minNotice)
 	year, month, day := now.In(loc).Date()
 	step := int(length / time.Minute)
 	for d := range bookingDays {
 		date := time.Date(year, month, day+d, 0, 0, 0, 0, loc)
+		if slices.Contains(daysOff, date.Format(time.DateOnly)) {
+			continue
+		}
 		for _, w := range windows {
 			if w.day != date.Weekday() {
 				continue

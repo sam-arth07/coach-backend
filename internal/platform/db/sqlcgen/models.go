@@ -31,6 +31,11 @@ type Booking struct {
 	UpdatedAt        pgtype.Timestamptz `json:"updated_at"`
 }
 
+type BookingDaysOff struct {
+	CoachUserID uuid.UUID   `json:"coach_user_id"`
+	Day         pgtype.Date `json:"day"`
+}
+
 type BookingDetail struct {
 	ID               uuid.UUID          `json:"id"`
 	CoachUserID      uuid.UUID          `json:"coach_user_id"`

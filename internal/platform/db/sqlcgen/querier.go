@@ -45,6 +45,7 @@ type Querier interface {
 	// diffing. All run via Repository.UpsertCoachProfile.
 	DeleteCoachCategories(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
@@ -135,6 +136,7 @@ type Querier interface {
 	InsertCertification(ctx context.Context, arg InsertCertificationParams) error
 	InsertCoachCategory(ctx context.Context, arg InsertCoachCategoryParams) error
 	InsertCoachMedia(ctx context.Context, arg InsertCoachMediaParams) error
+	InsertDaysOff(ctx context.Context, arg InsertDaysOffParams) error
 	// clock_timestamp(), not now(): the transaction may have waited for the lock.
 	// No row comes back for a request_id this sender already used in the thread.
 	InsertMessage(ctx context.Context, arg InsertMessageParams) (Message, error)
@@ -160,6 +162,7 @@ type Querier interface {
 	// aren't scoreable in SQL), then the handler sorts and paginates in memory.
 	// Fine at this scale (~1000 users, guide intro) — see internal/coach/scorer.go.
 	ListCoachesForRanking(ctx context.Context, categoryID *string) ([]ListCoachesForRankingRow, error)
+	ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
 	// Curated list, no pagination per spec — capped to a sane ceiling so an
 	// unbounded editorial list can't blow up the response.
 	ListFeaturedCoaches(ctx context.Context) ([]ListFeaturedCoachesRow, error)
