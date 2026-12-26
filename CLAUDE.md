@@ -54,7 +54,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   Only the learner can move one (`POST /bookings/{id}/move`), since the coach doesn't know when they are free.
   It keeps the length it was booked with, so its times come from `GET /bookings/{id}/slots`, not from the coach's slots.
   `daysOff` in the hours are single dates without sessions; ones already booked that day stay. Leaving it out of the
-  `PUT` keeps them, because older apps don't send it. The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
+  `PUT` keeps them, because older apps don't send it. A coach closes a single time with `PUT /me/session-times/{startsAtEpochMs}`;
+  a closed time is stored with its end, and closes every slot it overlaps when the session length changes. The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
   `booking_details` view, so read bookings through it. A booking posts a chat message from each side; the
   coach's "Session confirmed" is what keeps it from lowering their reply rate. A cancellation posts one too. Each locks the
   conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has

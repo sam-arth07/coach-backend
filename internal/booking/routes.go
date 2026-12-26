@@ -11,6 +11,8 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 
 		r.Get("/me/booking-hours", h.getHours)
 		r.Put("/me/booking-hours", h.putHours)
+		r.Get("/me/session-times", h.getTimes)
+		r.Put("/me/session-times/{startsAtEpochMs}", h.putTime)
 		r.Get("/me/bookings", h.list)
 		r.Post("/bookings", h.create)
 		r.Get("/bookings/{id}", h.get)

@@ -32,6 +32,22 @@ func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) (i
 	return result.RowsAffected(), nil
 }
 
+const closeTime = `-- name: CloseTime :exec
+INSERT INTO booking_closed_times (coach_user_id, starts_at, ends_at) VALUES ($1, $2, $3)
+ON CONFLICT (coach_user_id, starts_at) DO UPDATE SET ends_at = greatest(booking_closed_times.ends_at, EXCLUDED.ends_at)
+`
+
+type CloseTimeParams struct {
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	StartsAt    pgtype.Timestamptz `json:"starts_at"`
+	EndsAt      pgtype.Timestamptz `json:"ends_at"`
+}
+
+func (q *Queries) CloseTime(ctx context.Context, arg CloseTimeParams) error {
+	_, err := q.db.Exec(ctx, closeTime, arg.CoachUserID, arg.StartsAt, arg.EndsAt)
+	return err
+}
+
 const countBookingsAsCoach = `-- name: CountBookingsAsCoach :one
 SELECT count(*) FROM booking_details WHERE coach_user_id = $1 AND upcoming = $2::boolean
 `
@@ -105,6 +121,15 @@ DELETE FROM booking_days_off WHERE coach_user_id = $1
 
 func (q *Queries) DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteDaysOff, coachUserID)
+	return err
+}
+
+const deletePastClosedTimes = `-- name: DeletePastClosedTimes :exec
+DELETE FROM booking_closed_times WHERE coach_user_id = $1 AND ends_at < now()
+`
+
+func (q *Queries) DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePastClosedTimes, coachUserID)
 	return err
 }
 
@@ -450,6 +475,40 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 	return items, nil
 }
 
+const listClosedTimes = `-- name: ListClosedTimes :many
+SELECT starts_at, ends_at FROM booking_closed_times WHERE coach_user_id = $1 AND ends_at > $2
+`
+
+type ListClosedTimesParams struct {
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	FromTime    pgtype.Timestamptz `json:"from_time"`
+}
+
+type ListClosedTimesRow struct {
+	StartsAt pgtype.Timestamptz `json:"starts_at"`
+	EndsAt   pgtype.Timestamptz `json:"ends_at"`
+}
+
+func (q *Queries) ListClosedTimes(ctx context.Context, arg ListClosedTimesParams) ([]ListClosedTimesRow, error) {
+	rows, err := q.db.Query(ctx, listClosedTimes, arg.CoachUserID, arg.FromTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListClosedTimesRow
+	for rows.Next() {
+		var i ListClosedTimesRow
+		if err := rows.Scan(&i.StartsAt, &i.EndsAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listDaysOff = `-- name: ListDaysOff :many
 SELECT to_char(day, 'YYYY-MM-DD')::text AS day FROM booking_days_off WHERE coach_user_id = $1 ORDER BY day
 `
@@ -612,6 +671,23 @@ func (q *Queries) MoveBooking(ctx context.Context, arg MoveBookingParams) (int64
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const openTime = `-- name: OpenTime :exec
+DELETE FROM booking_closed_times
+WHERE coach_user_id = $1 AND starts_at < $2 AND ends_at > $3
+`
+
+type OpenTimeParams struct {
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	ToTime      pgtype.Timestamptz `json:"to_time"`
+	FromTime    pgtype.Timestamptz `json:"from_time"`
+}
+
+// Whatever overlaps it, which can be more than one after the length of sessions changed.
+func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
+	_, err := q.db.Exec(ctx, openTime, arg.CoachUserID, arg.ToTime, arg.FromTime)
+	return err
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec

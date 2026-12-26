@@ -15,6 +15,7 @@ type Querier interface {
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
 	// Changes nothing when it was cancelled already or the session has started.
 	CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error)
+	CloseTime(ctx context.Context, arg CloseTimeParams) error
 	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
 	// A deleted account keeps its row, but can't be reviewed any more.
 	CoachProfileExists(ctx context.Context, userID uuid.UUID) (bool, error)
@@ -49,6 +50,7 @@ type Querier interface {
 	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteLearnerNote(ctx context.Context, arg DeleteLearnerNoteParams) error
 	DeleteLearnerNotesOfUser(ctx context.Context, userID uuid.UUID) error
+	DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
@@ -160,6 +162,7 @@ type Querier interface {
 	ListCancellableBookings(ctx context.Context, userID uuid.UUID) ([]BookingDetail, error)
 	ListCategoryIDsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CoachCategory, error)
 	ListCertificationsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]Certification, error)
+	ListClosedTimes(ctx context.Context, arg ListClosedTimesParams) ([]ListClosedTimesRow, error)
 	ListCoaches(ctx context.Context, arg ListCoachesParams) ([]ListCoachesRow, error)
 	// No LIMIT/OFFSET here on purpose: CoachRankingScorer.Score() runs in Go over
 	// the full eligible set (photoGallery/packages/certifications/sessionDays
@@ -221,6 +224,8 @@ type Querier interface {
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	// Changes nothing when the session has started, or was cancelled or moved meanwhile.
 	MoveBooking(ctx context.Context, arg MoveBookingParams) (int64, error)
+	// Whatever overlaps it, which can be more than one after the length of sessions changed.
+	OpenTime(ctx context.Context, arg OpenTimeParams) error
 	RemoveMessagePhotosOfUser(ctx context.Context, userID uuid.UUID) error
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)

@@ -34,6 +34,21 @@ SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1;
 SELECT starts_at, ends_at FROM bookings
 WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > sqlc.arg('from_time') AND starts_at < sqlc.arg('to_time');
 
+-- name: ListClosedTimes :many
+SELECT starts_at, ends_at FROM booking_closed_times WHERE coach_user_id = $1 AND ends_at > sqlc.arg('from_time');
+
+-- name: CloseTime :exec
+INSERT INTO booking_closed_times (coach_user_id, starts_at, ends_at) VALUES ($1, $2, $3)
+ON CONFLICT (coach_user_id, starts_at) DO UPDATE SET ends_at = greatest(booking_closed_times.ends_at, EXCLUDED.ends_at);
+
+-- name: OpenTime :exec
+-- Whatever overlaps it, which can be more than one after the length of sessions changed.
+DELETE FROM booking_closed_times
+WHERE coach_user_id = $1 AND starts_at < sqlc.arg('to_time') AND ends_at > sqlc.arg('from_time');
+
+-- name: DeletePastClosedTimes :exec
+DELETE FROM booking_closed_times WHERE coach_user_id = $1 AND ends_at < now();
+
 -- name: GetBookingIDByRequestID :one
 SELECT id FROM bookings WHERE coachee_user_id = $1 AND request_id = $2;
 

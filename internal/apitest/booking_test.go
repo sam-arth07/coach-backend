@@ -2,6 +2,7 @@ package apitest
 
 import (
 	"context"
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -166,6 +167,60 @@ func TestCoachTakesDaysOff(t *testing.T) {
 	for _, bad := range []string{"tomorrow", "0000-01-01"} {
 		body["daysOff"] = []string{bad}
 		a.do(c, "PUT", "/me/booking-hours", body, http.StatusUnprocessableEntity, nil)
+	}
+}
+
+func (a *api) sessionTimes(c *user) booking.Times {
+	a.t.Helper()
+	var got booking.Times
+	a.do(c, "GET", "/me/session-times", nil, http.StatusOK, &got)
+	return got
+}
+
+func TestCoachClosesASingleTime(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	free := a.slots(c)
+	booked, closed := free[len(free)-1], free[len(free)-2]
+	a.book(learner, c, booked)
+	path := fmt.Sprintf("/me/session-times/%d", closed)
+
+	// Closing it twice is fine: the first answer may have got lost.
+	for range 2 {
+		var got booking.Times
+		a.do(c, "PUT", path, obj{"closed": true}, http.StatusOK, &got)
+		if last := got.Times[len(got.Times)-1]; last.StartsAtEpochMs != closed || !last.Closed || len(got.Times) != len(free)-1 {
+			t.Fatalf("%d times, the last is %+v, want %d closed and the booked one gone", len(got.Times), last, closed)
+		}
+	}
+	if got := a.slots(c); slices.Contains(got, closed) || len(got) != len(free)-2 {
+		t.Errorf("learners see %d times, want all but the booked and the closed one", len(got))
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, closed), http.StatusConflict, "SLOT_TAKEN")
+	a.wantCode(c, "PUT", fmt.Sprintf("/me/session-times/%d", booked), obj{"closed": true}, http.StatusConflict, "SLOT_TAKEN")
+
+	// Shorter sessions: both halves of the closed hour stay closed. Opening one
+	// opens the whole hour, which is what was closed.
+	hours := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+	hours["sessionMinutes"] = 30
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+	half := closed + 30*60_000
+	if got := a.slots(c); slices.Contains(got, closed) || slices.Contains(got, half) {
+		t.Error("part of the closed hour is free after the sessions got shorter")
+	}
+	a.do(c, "PUT", fmt.Sprintf("/me/session-times/%d", half), obj{"closed": false}, http.StatusOK, nil)
+	if got := a.slots(c); !slices.Contains(got, half) {
+		t.Error("an opened time isn't free")
+	}
+	if slices.ContainsFunc(a.sessionTimes(c).Times, func(s booking.Time) bool { return s.Closed }) {
+		t.Error("something is still closed")
+	}
+
+	a.do(c, "PUT", path, obj{}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "PUT", "/me/session-times/soon", obj{"closed": true}, http.StatusUnprocessableEntity, nil)
+	a.do(learner, "GET", "/me/session-times", nil, http.StatusForbidden, nil)
+	if got := a.sessionTimes(a.newCoach()); got.Times == nil || len(got.Times) != 0 {
+		t.Errorf("times of a coach without hours = %+v", got)
 	}
 }
 
