@@ -52,9 +52,9 @@ func (n *Notifier) MessageAdded(ctx context.Context, tx pgx.Tx, t messaging.Thre
 // "bookingId", as "role", like a message.
 func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
 	left := time.Until(b.StartsAt.Time)
-	remind := func(userID uuid.UUID, role, other string) error {
+	remind := func(userID uuid.UUID, role, other, unnamed string) error {
 		if other == "" {
-			other = "your coachee"
+			other = unnamed
 		}
 		return n.push.Enqueue(ctx, tx, userID.String(), push.Message{
 			Title:       "Session with " + other,
@@ -64,10 +64,10 @@ func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.Booking
 			TTL:         left,
 		})
 	}
-	if err := remind(b.CoachUserID, "COACH", b.CoacheeName); err != nil {
+	if err := remind(b.CoachUserID, "COACH", b.CoacheeName, "your coachee"); err != nil {
 		return err
 	}
-	return remind(b.CoacheeUserID, "COACHEE", b.CoachName)
+	return remind(b.CoacheeUserID, "COACHEE", b.CoachName, "your coach")
 }
 
 // startsIn needs no time zone, which the server doesn't know for a learner. It
