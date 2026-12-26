@@ -12,6 +12,22 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const addFreeTimeAlert = `-- name: AddFreeTimeAlert :exec
+INSERT INTO free_time_alerts (coachee_user_id, coach_user_id) VALUES ($1, $2)
+ON CONFLICT (coachee_user_id, coach_user_id) DO UPDATE SET created_at = now()
+`
+
+type AddFreeTimeAlertParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+}
+
+// Asking again starts the time it is kept for from the beginning.
+func (q *Queries) AddFreeTimeAlert(ctx context.Context, arg AddFreeTimeAlertParams) error {
+	_, err := q.db.Exec(ctx, addFreeTimeAlert, arg.CoacheeUserID, arg.CoachUserID)
+	return err
+}
+
 const cancelBooking = `-- name: CancelBooking :execrows
 UPDATE bookings
 SET status = 'CANCELLED', cancelled_by_coach = $1::boolean, updated_at = now()
@@ -80,6 +96,20 @@ func (q *Queries) CountBookingsAsCoachee(ctx context.Context, arg CountBookingsA
 	return count, err
 }
 
+const countEarlierSummaries = `-- name: CountEarlierSummaries :one
+SELECT count(*)
+FROM bookings b
+JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
+WHERE b.id = $1 AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> ''
+`
+
+func (q *Queries) CountEarlierSummaries(ctx context.Context, bookingID uuid.UUID) (int64, error) {
+	row := q.db.QueryRow(ctx, countEarlierSummaries, bookingID)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const countUpcomingBookings = `-- name: CountUpcomingBookings :one
 SELECT count(*) FROM bookings
 WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'CONFIRMED' AND starts_at > now()
@@ -121,6 +151,40 @@ DELETE FROM booking_days_off WHERE coach_user_id = $1
 
 func (q *Queries) DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error {
 	_, err := q.db.Exec(ctx, deleteDaysOff, coachUserID)
+	return err
+}
+
+const deleteFreeTimeAlert = `-- name: DeleteFreeTimeAlert :exec
+DELETE FROM free_time_alerts WHERE coachee_user_id = $1 AND coach_user_id = $2
+`
+
+type DeleteFreeTimeAlertParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+}
+
+func (q *Queries) DeleteFreeTimeAlert(ctx context.Context, arg DeleteFreeTimeAlertParams) error {
+	_, err := q.db.Exec(ctx, deleteFreeTimeAlert, arg.CoacheeUserID, arg.CoachUserID)
+	return err
+}
+
+const deleteFreeTimeAlertsOf = `-- name: DeleteFreeTimeAlertsOf :exec
+DELETE FROM free_time_alerts WHERE coachee_user_id = $1 OR coach_user_id = $1
+`
+
+// Both the ones someone asked for and the ones about them.
+func (q *Queries) DeleteFreeTimeAlertsOf(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteFreeTimeAlertsOf, userID)
+	return err
+}
+
+const deleteOldFreeTimeAlerts = `-- name: DeleteOldFreeTimeAlerts :exec
+DELETE FROM free_time_alerts WHERE created_at < now() - interval '60 days'
+`
+
+// After that long, the learner has found someone else.
+func (q *Queries) DeleteOldFreeTimeAlerts(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, deleteOldFreeTimeAlerts)
 	return err
 }
 
@@ -247,6 +311,33 @@ func (q *Queries) GetEarnings(ctx context.Context, coachUserID uuid.UUID) (GetEa
 		&i.MonthAmount,
 	)
 	return i, err
+}
+
+const hasFreeTimeAlert = `-- name: HasFreeTimeAlert :one
+SELECT EXISTS (SELECT 1 FROM free_time_alerts WHERE coachee_user_id = $1 AND coach_user_id = $2)
+`
+
+type HasFreeTimeAlertParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+}
+
+func (q *Queries) HasFreeTimeAlert(ctx context.Context, arg HasFreeTimeAlertParams) (bool, error) {
+	row := q.db.QueryRow(ctx, hasFreeTimeAlert, arg.CoacheeUserID, arg.CoachUserID)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
+}
+
+const hasFreeTimeAlerts = `-- name: HasFreeTimeAlerts :one
+SELECT EXISTS (SELECT 1 FROM free_time_alerts)
+`
+
+func (q *Queries) HasFreeTimeAlerts(ctx context.Context) (bool, error) {
+	row := q.db.QueryRow(ctx, hasFreeTimeAlerts)
+	var exists bool
+	err := row.Scan(&exists)
+	return exists, err
 }
 
 const insertBooking = `-- name: InsertBooking :one
@@ -711,7 +802,7 @@ func (q *Queries) ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]str
 }
 
 const listEarlierSummaries = `-- name: ListEarlierSummaries :many
-SELECT e.id, e.starts_at, e.summary, count(*) OVER () AS total
+SELECT e.id, e.starts_at, e.summary
 FROM bookings b
 JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
 WHERE b.id = $1 AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> ''
@@ -729,11 +820,9 @@ type ListEarlierSummariesRow struct {
 	ID       uuid.UUID          `json:"id"`
 	StartsAt pgtype.Timestamptz `json:"starts_at"`
 	Summary  string             `json:"summary"`
-	Total    int64              `json:"total"`
 }
 
-// The summaries of the pair's sessions before this one, latest first. total is
-// how many there are on all pages.
+// The summaries of the pair's sessions before this one, latest first.
 func (q *Queries) ListEarlierSummaries(ctx context.Context, arg ListEarlierSummariesParams) ([]ListEarlierSummariesRow, error) {
 	rows, err := q.db.Query(ctx, listEarlierSummaries, arg.BookingID, arg.OffsetCount, arg.LimitCount)
 	if err != nil {
@@ -743,12 +832,7 @@ func (q *Queries) ListEarlierSummaries(ctx context.Context, arg ListEarlierSumma
 	var items []ListEarlierSummariesRow
 	for rows.Next() {
 		var i ListEarlierSummariesRow
-		if err := rows.Scan(
-			&i.ID,
-			&i.StartsAt,
-			&i.Summary,
-			&i.Total,
-		); err != nil {
+		if err := rows.Scan(&i.ID, &i.StartsAt, &i.Summary); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -1017,6 +1101,42 @@ func (q *Queries) SetBookingSummary(ctx context.Context, arg SetBookingSummaryPa
 	var is_first bool
 	err := row.Scan(&is_first)
 	return is_first, err
+}
+
+const takeFreeTimeAlerts = `-- name: TakeFreeTimeAlerts :many
+WITH taken AS (
+    DELETE FROM free_time_alerts WHERE coach_user_id = ANY($1::uuid[])
+    RETURNING coachee_user_id, coach_user_id
+)
+SELECT t.coachee_user_id, t.coach_user_id, cp.name AS coach_name
+FROM taken t JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
+`
+
+type TakeFreeTimeAlertsRow struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoachName     string    `json:"coach_name"`
+}
+
+// Removes the alerts about these coaches, so nobody is told twice.
+func (q *Queries) TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) ([]TakeFreeTimeAlertsRow, error) {
+	rows, err := q.db.Query(ctx, takeFreeTimeAlerts, coachIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []TakeFreeTimeAlertsRow
+	for rows.Next() {
+		var i TakeFreeTimeAlertsRow
+		if err := rows.Scan(&i.CoacheeUserID, &i.CoachUserID, &i.CoachName); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec

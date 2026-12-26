@@ -138,6 +138,12 @@ type CoachesMedium struct {
 	Position    int32     `json:"position"`
 }
 
+type FreeTimeAlert struct {
+	CoacheeUserID uuid.UUID          `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID          `json:"coach_user_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type Interest struct {
 	ID            uuid.UUID          `json:"id"`
 	CoachUserID   uuid.UUID          `json:"coach_user_id"`

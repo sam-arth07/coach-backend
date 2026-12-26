@@ -796,6 +796,9 @@ func TestEarlierSummariesOfAPair(t *testing.T) {
 	if ids, total := earlier(learner, next, "?limit=1"); !slices.Equal(ids, []string{second}) || total != 2 {
 		t.Errorf("first page: %v of %d", ids, total)
 	}
+	if ids, total := earlier(learner, next, "?offset=20"); len(ids) != 0 || total != 2 {
+		t.Errorf("beyond the last page: %v of %d", ids, total)
+	}
 	if ids, _ := earlier(learner, second, ""); !slices.Equal(ids, []string{first}) {
 		t.Errorf("before the second session: %v", ids)
 	}

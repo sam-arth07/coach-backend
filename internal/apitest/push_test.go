@@ -252,3 +252,68 @@ func TestCoachSummarizesASession(t *testing.T) {
 	a.do(learner, "DELETE", "/me", nil, http.StatusNoContent, nil)
 	a.wantCode(c, "PUT", path, obj{"summary": "Hi"}, http.StatusConflict, "ACCOUNT_DELETED")
 }
+
+func TestLearnersHearAboutAFreeTime(t *testing.T) {
+	a := newAPI(t)
+	c, other := a.newBookableCoach(), a.newBookableCoach()
+	learner, gone, changedMind := a.newLearner("Ravi"), a.newLearner("Meera"), a.newLearner("Zoya")
+	everyDay := []string{}
+	for d := range 16 {
+		everyDay = append(everyDay, time.Now().AddDate(0, 0, d-1).Format(time.DateOnly))
+	}
+	setHours := func(u *user, daysOff []string) {
+		hours := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+		hours["daysOff"] = daysOff
+		a.do(u, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+	}
+	setHours(c, everyDay)
+	setHours(other, everyDay)
+	path := func(c *user) string { return "/coaches/" + c.id.String() + "/free-time-alert" }
+	isOn := func() bool {
+		var got struct{ On bool }
+		a.do(learner, "GET", path(c), nil, http.StatusOK, &got)
+		return got.On
+	}
+	sweep := func() []sentPush {
+		t.Helper()
+		if err := a.alerts.Sweep(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		return a.sentPushes()
+	}
+
+	if isOn() {
+		t.Error("on before asking for it")
+	}
+	for _, u := range []*user{learner, gone, changedMind} {
+		a.registerDevice(u, u.id.String())
+		a.do(u, "PUT", path(c), obj{"on": true}, http.StatusOK, nil)
+		a.do(u, "PUT", path(c), obj{"on": true}, http.StatusOK, nil)
+	}
+	a.do(learner, "PUT", path(other), obj{"on": true}, http.StatusOK, nil)
+	a.do(changedMind, "PUT", path(c), obj{"on": false}, http.StatusOK, nil)
+	a.do(gone, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	if got := sweep(); len(got) != 0 || !isOn() {
+		t.Fatalf("told while nothing is free: %+v", got)
+	}
+
+	setHours(c, []string{})
+	got := sweep()
+	if len(got) != 1 || got[0].device != learner.id.String() || got[0].Data["type"] != "freeTime" || got[0].Data["coachId"] != c.id.String() {
+		t.Fatalf("notifications = %+v, want one for the learner who still waits", got)
+	}
+	if again := sweep(); len(again) != 0 || isOn() {
+		t.Errorf("told again: %+v", again)
+	}
+	if n := a.count("free_time_alerts"); n != 1 {
+		t.Errorf("%d alerts left, want the one about the other coach", n)
+	}
+	a.do(other, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	if n := a.count("free_time_alerts"); n != 0 {
+		t.Errorf("%d alerts about a deleted coach", n)
+	}
+
+	a.do(learner, "PUT", path(c), obj{}, http.StatusUnprocessableEntity, nil)
+	a.do(learner, "PUT", path(learner), obj{"on": true}, http.StatusNotFound, nil)
+	a.do(c, "PUT", path(c), obj{"on": true}, http.StatusForbidden, nil)
+}

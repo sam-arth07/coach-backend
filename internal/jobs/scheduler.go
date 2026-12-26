@@ -20,7 +20,7 @@ const sweepCronSpec = "@every 5m"
 
 // Sweeper does whatever is due, and nothing if it is called again right after:
 // finishing account deletions (internal/account), reminding people of sessions
-// (internal/booking).
+// and learners of free times (internal/booking).
 type Sweeper interface {
 	Sweep(ctx context.Context) error
 }

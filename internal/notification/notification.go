@@ -85,6 +85,20 @@ func (n *Notifier) SessionEnded(ctx context.Context, tx pgx.Tx, b sqlcgen.Bookin
 	})
 }
 
+// TimeFree implements booking.AlertSender. The app opens the page of the coach
+// in "coachId", which has the free times.
+func (n *Notifier) TimeFree(ctx context.Context, tx pgx.Tx, learnerID, coachID uuid.UUID, coachName string) error {
+	if coachName == "" {
+		coachName = "Your coach"
+	}
+	return n.push.Enqueue(ctx, tx, learnerID.String(), push.Message{
+		Title:       coachName + " has a free time",
+		Body:        "Book it before someone else does",
+		CollapseKey: "free-time-" + coachID.String(),
+		Data:        map[string]string{"type": "freeTime", "coachId": coachID.String(), "role": "COACHEE"},
+	})
+}
+
 // SummaryWritten implements booking.Notifier. The app opens the session, where
 // the summary is.
 func (n *Notifier) SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
