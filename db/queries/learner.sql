@@ -2,7 +2,10 @@
 -- The learner of a conversation as its coach sees them. No row for anyone else.
 SELECT t.coachee_user_id, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
        (u.deleted_at IS NOT NULL)::boolean AS account_deleted,
-       COUNT(b.id) AS sessions_done, MAX(b.starts_at)::timestamptz AS last_session_at
+       COUNT(b.id) AS sessions_done, MAX(b.starts_at)::timestamptz AS last_session_at,
+       (SELECT count(*) FROM practice_tasks p WHERE p.thread_id = t.id AND p.done_at IS NULL) AS tasks_to_do,
+       (SELECT count(*) FROM practice_tasks p WHERE p.thread_id = t.id
+           AND p.done_at > COALESCE(MAX(b.starts_at), '-infinity')) AS tasks_done
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
@@ -28,7 +31,8 @@ DELETE FROM learner_notes WHERE coach_user_id = sqlc.arg('user_id') OR coachee_u
 -- comes next is first, then those without a session ahead, last seen first.
 SELECT t.id AS thread_id, COALESCE(cop.name, '')::text AS name, cop.photo_ref,
        (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
-       s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at
+       s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at,
+       p.tasks_to_do, p.tasks_done
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
@@ -42,6 +46,11 @@ CROSS JOIN LATERAL (
     FROM bookings b
     WHERE b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id AND b.status = 'CONFIRMED'
 ) s
+CROSS JOIN LATERAL (
+    SELECT count(*) FILTER (WHERE pt.done_at IS NULL) AS tasks_to_do,
+           count(*) FILTER (WHERE pt.done_at > COALESCE(s.last_session_at, '-infinity')) AS tasks_done
+    FROM practice_tasks pt WHERE pt.thread_id = t.id
+) p
 WHERE t.coach_user_id = sqlc.arg('coach_user_id') AND (s.sessions > 0 OR n.text IS NOT NULL)
   AND strpos(lower(COALESCE(cop.name, '')), lower(sqlc.arg('name_part')::text)) > 0
 ORDER BY s.next_session_at NULLS LAST, s.last_session_at DESC NULLS LAST, t.id

@@ -10,6 +10,7 @@ import (
 
 	"github.com/google/uuid"
 
+	"coach-backend/internal/learner"
 	"coach-backend/internal/practice"
 )
 
@@ -166,4 +167,43 @@ func TestTasksGoWithEitherAccount(t *testing.T) {
 	if n := a.count("practice_tasks"); n != 0 {
 		t.Errorf("%d tasks left, want none", n)
 	}
+}
+
+func TestCoachSeesHowThePracticeWent(t *testing.T) {
+	a := newAPI(t)
+	c, ravi, meera := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Meera")
+	slots := a.slots(c)
+	session := a.book(ravi, c, slots[0])
+	a.book(meera, c, slots[1])
+	path := "/threads/" + session.ThreadID + "/practice-tasks"
+	expect := func(toDo, done int64) {
+		t.Helper()
+		var listed page[learner.Listed]
+		a.do(c, "GET", "/me/learners?q=ravi", nil, http.StatusOK, &listed)
+		one := a.learnerOf(c, session.ThreadID)
+		for _, l := range []learner.Learner{one, listed.Items[0].Learner} {
+			if l.TasksToDo != toDo || l.TasksDone != done {
+				t.Errorf("%d to do and %d done, want %d and %d", l.TasksToDo, l.TasksDone, toDo, done)
+			}
+		}
+	}
+	expect(0, 0)
+	given := make([]practice.Task, 3)
+	for i := range given {
+		a.do(c, "POST", path, task(fmt.Sprint(i)), http.StatusCreated, &given[i])
+	}
+	for _, g := range given[:2] {
+		a.do(ravi, "PUT", "/practice-tasks/"+g.ID+"/done", obj{"done": true}, http.StatusOK, nil)
+	}
+	expect(1, 2)
+	// One was done before the last session, so the coach has talked about it.
+	for _, sql := range []string{
+		`UPDATE bookings SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' WHERE id = '` + session.ID + `'`,
+		`UPDATE practice_tasks SET done_at = now() - interval '3 hours' WHERE id = '` + given[0].ID + `'`,
+	} {
+		if _, err := a.pool.Exec(t.Context(), sql); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect(1, 1)
 }
