@@ -156,3 +156,30 @@ WHERE b.status = 'CONFIRMED' AND b.ends_at > sqlc.arg('from_time') AND b.starts_
 UNION ALL
 SELECT c.coach_user_id, c.starts_at, c.ends_at FROM booking_closed_times c
 WHERE c.ends_at > sqlc.arg('from_time') AND c.starts_at < sqlc.arg('to_time');
+
+-- name: SetBookingPaid :execrows
+-- Repeating it keeps the time it was first noted. Leaves updated_at alone, which
+-- MarkReminded takes for the learner's last change. Changes nothing when the session was cancelled.
+UPDATE bookings
+SET paid_at = CASE WHEN sqlc.arg('paid')::boolean THEN COALESCE(paid_at, now()) END
+WHERE id = sqlc.arg('id') AND status = 'CONFIRMED';
+
+-- name: ListUnpaidBookings :many
+-- A coach's sessions that took place and weren't noted as paid, latest first.
+SELECT * FROM booking_details
+WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND NOT upcoming AND NOT paid
+ORDER BY starts_at DESC, id
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: GetEarnings :one
+-- What a coach's sessions that took place come to: the unpaid ones, and all of
+-- those since the month began in their own time zone.
+SELECT count(*) FILTER (WHERE NOT b.paid) AS unpaid_sessions,
+       COALESCE(sum(b.price) FILTER (WHERE NOT b.paid), 0)::bigint AS unpaid_amount,
+       count(*) FILTER (WHERE b.starts_at >= m.start) AS month_sessions,
+       COALESCE(sum(b.price) FILTER (WHERE b.starts_at >= m.start), 0)::bigint AS month_amount
+FROM booking_details b
+CROSS JOIN (
+    SELECT date_trunc('month', now(), COALESCE((SELECT s.time_zone FROM booking_settings s WHERE s.coach_user_id = $1), 'UTC')) AS start
+) m
+WHERE b.coach_user_id = $1 AND b.status = 'CONFIRMED' AND NOT b.upcoming;

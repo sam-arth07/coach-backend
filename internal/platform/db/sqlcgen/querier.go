@@ -121,6 +121,9 @@ type Querier interface {
 	// deleted their account isn't answerable. The same rules as ComputeCoachReplyRates.
 	GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID) (GetCoachThreadStatsRow, error)
 	GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error)
+	// What a coach's sessions that took place come to: the unpaid ones, and all of
+	// those since the month began in their own time zone.
+	GetEarnings(ctx context.Context, coachUserID uuid.UUID) (GetEarningsRow, error)
 	GetInterestByRequestID(ctx context.Context, arg GetInterestByRequestIDParams) (Interest, error)
 	// The learner of a conversation as its coach sees them. No row for anyone else.
 	GetLearner(ctx context.Context, arg GetLearnerParams) (GetLearnerRow, error)
@@ -199,6 +202,8 @@ type Querier interface {
 	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
 	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
+	// A coach's sessions that took place and weren't noted as paid, latest first.
+	ListUnpaidBookings(ctx context.Context, arg ListUnpaidBookingsParams) ([]BookingDetail, error)
 	// Bookings of one coach go in one at a time. Two that overlap would otherwise
 	// wait for each other in the exclusion constraint, which ends in a deadlock error.
 	LockBookingCalendar(ctx context.Context, coachUserID uuid.UUID) error
@@ -237,6 +242,9 @@ type Querier interface {
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
+	// Repeating it keeps the time it was first noted. Leaves updated_at alone, which
+	// MarkReminded takes for the learner's last change. Changes nothing when the session was cancelled.
+	SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
