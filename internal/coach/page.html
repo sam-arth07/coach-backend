@@ -32,7 +32,7 @@
   {{with $.Photo}}<img src="{{.}}" alt="">{{end}}
   <h1>{{.Name}}</h1>
   {{with .Subcategory}}<p>{{.}}</p>{{end}}
-  {{with .Rating}}<p>★ {{printf "%.1f" .}} ({{$.Coach.RatingCount}})</p>{{end}}
+  {{with $.Rating}}<p>★ {{.}} ({{$.Coach.RatingCount}})</p>{{end}}
   <p class="price">₹{{.PricePerSession}} per session</p>
   <p>{{$.Place}}</p>
   {{with .Bio}}<p class="bio">{{.}}</p>{{end}}

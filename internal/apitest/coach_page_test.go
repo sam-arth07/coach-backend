@@ -16,6 +16,10 @@ func TestCoachPage(t *testing.T) {
 	profile["name"] = `Asha <script>alert("x")</script>`
 	a.do(c, "PUT", "/me/coach-profile", profile, http.StatusOK, nil)
 
+	learner := a.newLearner("Ravi")
+	a.do(learner, "POST", "/interests", interestBody(c, "Hello"), http.StatusCreated, nil)
+	a.do(learner, "POST", "/coaches/"+c.id.String()+"/reviews", obj{"rating": 4}, http.StatusCreated, nil)
+
 	w := a.request(nil, "GET", "/c/"+c.id.String(), nil)
 	body := w.Body.String()
 	if w.Code != http.StatusOK || !strings.HasPrefix(w.Header().Get("Content-Type"), "text/html") {
@@ -25,6 +29,7 @@ func TestCoachPage(t *testing.T) {
 		`href="coachapp://coach/` + c.id.String() + `"`,
 		`content="Guitar · ₹800 per session · Online or in person, Sector 57, Gurugram"`,
 		`Asha &lt;script&gt;`,
+		`★ 4.0 (1)`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page has no %s:\n%s", want, body)

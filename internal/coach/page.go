@@ -6,6 +6,7 @@ import (
 	"html/template"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 
 	"github.com/go-chi/chi/v5"
@@ -30,7 +31,9 @@ type page struct {
 	// Coach is nil when there is nobody to show.
 	Coach *Coach
 	// Photo is absolute, because the preview in a chat needs that.
-	Photo    string
+	Photo string
+	// Rating is empty until someone has rated the coach.
+	Rating   string
 	Place    string
 	AppLink  template.URL
 	Download string
@@ -50,6 +53,9 @@ func (h *Handler) getCoachPage(w http.ResponseWriter, r *http.Request) {
 		content.Coach = &coach
 		content.Photo = absoluteURL(r, coach.PhotoURL)
 		content.Place = placeLabel(coach)
+		if coach.Rating != nil {
+			content.Rating = strconv.FormatFloat(*coach.Rating, 'f', 1, 64)
+		}
 		// The template only lets web addresses through by itself. The id is a UUID.
 		content.AppLink = template.URL(appLink + coach.ID) //nolint:gosec // see above
 	}
