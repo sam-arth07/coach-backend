@@ -202,6 +202,9 @@ type Querier interface {
 	// Sessions that start within the notice and weren't reminded of yet. Whoever
 	// booked one shortly before it starts still remembers it.
 	MarkReminded(ctx context.Context, notice pgtype.Interval) ([]uuid.UUID, error)
+	// Sessions that ended a short while ago. A learner is asked about each coach
+	// once, and not at all if they rated them already.
+	MarkReviewAsked(ctx context.Context, within pgtype.Interval) ([]uuid.UUID, error)
 	// Run this before InsertMessage in the same transaction. It locks the thread
 	// row, so messages in one thread commit in seq order. Without that, a reader
 	// could see seq 5, move its cursor past it, and never be given a late seq 4.

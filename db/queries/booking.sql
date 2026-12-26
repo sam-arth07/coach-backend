@@ -98,3 +98,18 @@ WHERE status = 'CONFIRMED' AND reminded_at IS NULL
   AND starts_at > now() AND starts_at <= now() + sqlc.arg('notice')::interval
   AND created_at < starts_at - 2 * sqlc.arg('notice')::interval
 RETURNING id;
+
+-- name: MarkReviewAsked :many
+-- Sessions that ended a short while ago. A learner is asked about each coach
+-- once, and not at all if they rated them already.
+UPDATE bookings b SET review_asked_at = now()
+WHERE b.status = 'CONFIRMED' AND b.review_asked_at IS NULL
+  AND b.ends_at <= now() AND b.ends_at > now() - sqlc.arg('within')::interval
+  AND NOT EXISTS (SELECT 1 FROM reviews r
+                  WHERE r.coach_user_id = b.coach_user_id AND r.coachee_user_id = b.coachee_user_id)
+  AND NOT EXISTS (SELECT 1 FROM bookings earlier
+                  WHERE earlier.coach_user_id = b.coach_user_id AND earlier.coachee_user_id = b.coachee_user_id
+                    AND earlier.review_asked_at IS NOT NULL)
+  AND NOT EXISTS (SELECT 1 FROM users u
+                  WHERE u.id IN (b.coach_user_id, b.coachee_user_id) AND u.deleted_at IS NOT NULL)
+RETURNING b.id;
