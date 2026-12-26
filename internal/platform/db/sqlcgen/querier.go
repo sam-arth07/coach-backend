@@ -241,6 +241,7 @@ type Querier interface {
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
+	// Without a meeting_link the one there is stays.
 	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
 	// subcategory, delivery_mode and location keep their stored value unless the

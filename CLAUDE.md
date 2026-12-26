@@ -60,6 +60,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   coach's "Session confirmed" is what keeps it from lowering their reply rate. A cancellation posts one too. Each locks the
   conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has
   their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
+  `meetingLink` in the hours is the one place where all the coach's online sessions are; leaving it out of the `PUT` keeps it too. Only
+  the two people of an upcoming online session see it, on the booking, so don't put it on anything public.
   `GET /coaches/next-free` has the first free time of every listed coach, for the lists; it works them out for all at once.
 - `DELETE /me` (`internal/account`) deletes an account. The `users` row stays with `deleted_at` set and nothing
   personal in it, so the other person keeps the conversation, past sessions and ratings, shown as "Deleted account".

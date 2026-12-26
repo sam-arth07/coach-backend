@@ -151,7 +151,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -176,6 +176,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.CoacheePhotoRef,
 		&i.ThreadID,
 		&i.AccountDeleted,
+		&i.MeetingLink,
 	)
 	return i, err
 }
@@ -197,7 +198,7 @@ func (q *Queries) GetBookingIDByRequestID(ctx context.Context, arg GetBookingIDB
 }
 
 const getBookingSettings = `-- name: GetBookingSettings :one
-SELECT coach_user_id, time_zone, session_minutes, updated_at FROM booking_settings WHERE coach_user_id = $1
+SELECT coach_user_id, time_zone, session_minutes, updated_at, meeting_link FROM booking_settings WHERE coach_user_id = $1
 `
 
 func (q *Queries) GetBookingSettings(ctx context.Context, coachUserID uuid.UUID) (BookingSetting, error) {
@@ -208,6 +209,7 @@ func (q *Queries) GetBookingSettings(ctx context.Context, coachUserID uuid.UUID)
 		&i.TimeZone,
 		&i.SessionMinutes,
 		&i.UpdatedAt,
+		&i.MeetingLink,
 	)
 	return i, err
 }
@@ -442,7 +444,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -489,6 +491,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
 			&i.AccountDeleted,
+			&i.MeetingLink,
 		); err != nil {
 			return nil, err
 		}
@@ -501,7 +504,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -547,6 +550,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
 			&i.AccountDeleted,
+			&i.MeetingLink,
 		); err != nil {
 			return nil, err
 		}
@@ -559,7 +563,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 }
 
 const listCancellableBookings = `-- name: ListCancellableBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
 WHERE (coach_user_id = $1 OR coachee_user_id = $1)
   AND status = 'CONFIRMED' AND starts_at > now()
 ORDER BY thread_id, starts_at
@@ -595,6 +599,7 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			&i.CoacheePhotoRef,
 			&i.ThreadID,
 			&i.AccountDeleted,
+			&i.MeetingLink,
 		); err != nil {
 			return nil, err
 		}
@@ -822,19 +827,27 @@ func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec
-INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes)
-VALUES ($1, $2, $3)
+INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes, meeting_link)
+VALUES ($1, $2, $3, COALESCE($4::text, ''))
 ON CONFLICT (coach_user_id) DO UPDATE
-SET time_zone = EXCLUDED.time_zone, session_minutes = EXCLUDED.session_minutes, updated_at = now()
+SET time_zone = EXCLUDED.time_zone, session_minutes = EXCLUDED.session_minutes,
+    meeting_link = COALESCE($4::text, booking_settings.meeting_link), updated_at = now()
 `
 
 type UpsertBookingSettingsParams struct {
 	CoachUserID    uuid.UUID `json:"coach_user_id"`
 	TimeZone       string    `json:"time_zone"`
 	SessionMinutes int32     `json:"session_minutes"`
+	MeetingLink    *string   `json:"meeting_link"`
 }
 
+// Without a meeting_link the one there is stays.
 func (q *Queries) UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error {
-	_, err := q.db.Exec(ctx, upsertBookingSettings, arg.CoachUserID, arg.TimeZone, arg.SessionMinutes)
+	_, err := q.db.Exec(ctx, upsertBookingSettings,
+		arg.CoachUserID,
+		arg.TimeZone,
+		arg.SessionMinutes,
+		arg.MeetingLink,
+	)
 	return err
 }

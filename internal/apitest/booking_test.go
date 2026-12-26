@@ -551,3 +551,60 @@ func TestCoachSuggestsATimeInTheChat(t *testing.T) {
 	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": free, "text": "Free then?"}, http.StatusUnprocessableEntity, nil)
 	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": free + 60_000}, http.StatusConflict, "SLOT_TAKEN")
 }
+
+func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	free := a.slots(c)
+	online := a.book(learner, c, free[0])
+	if online.MeetingLink != "" {
+		t.Fatalf("link before the coach gave one = %q", online.MeetingLink)
+	}
+	atThePlace := bookingBody(c, free[1])
+	atThePlace["deliveryMode"] = "IN_PERSON"
+	var inPerson booking.Booking
+	a.do(learner, "POST", "/bookings", atThePlace, http.StatusCreated, &inPerson)
+
+	const link = "https://meet.google.com/abc-defg-hij"
+	week := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+	hours := hoursBody(week...)
+	for _, bad := range []string{"meet.google.com/abc", "http://meet.google.com/abc", "javascript:alert(1)", "https://", "https://me@evil.example/", "https://a.b/c d"} {
+		hours["meetingLink"] = bad
+		a.do(c, "PUT", "/me/booking-hours", hours, http.StatusUnprocessableEntity, nil)
+	}
+	hours["meetingLink"] = link
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+
+	get := func(u *user, id string) (b booking.Booking) {
+		a.do(u, "GET", "/bookings/"+id, nil, http.StatusOK, &b)
+		return b
+	}
+	// It also counts for the session booked before.
+	for _, u := range []*user{c, learner} {
+		if got := get(u, online.ID).MeetingLink; got != link {
+			t.Errorf("link of the online session = %q", got)
+		}
+	}
+	if got := get(learner, inPerson.ID).MeetingLink; got != "" {
+		t.Errorf("link of the session in person = %q", got)
+	}
+
+	// Older apps don't send it.
+	var saved booking.Hours
+	a.do(c, "PUT", "/me/booking-hours", hoursBody(week...), http.StatusOK, &saved)
+	if saved.MeetingLink == nil || *saved.MeetingLink != link {
+		t.Errorf("link after saving hours without one = %v", saved.MeetingLink)
+	}
+
+	// Someone whose session is off has no reason to join.
+	a.do(learner, "POST", "/bookings/"+online.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := get(learner, online.ID).MeetingLink; got != "" {
+		t.Errorf("link of the cancelled session = %q", got)
+	}
+
+	hours["meetingLink"] = ""
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, &saved)
+	if saved.MeetingLink == nil || *saved.MeetingLink != "" {
+		t.Errorf("link after removing it = %v", saved.MeetingLink)
+	}
+}

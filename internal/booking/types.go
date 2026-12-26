@@ -6,6 +6,7 @@ package booking
 
 import (
 	"fmt"
+	"net/url"
 	"slices"
 	"strings"
 	"time"
@@ -24,6 +25,9 @@ type Hours struct {
 	// DaysOff are the dates from today on without sessions, like "2026-12-28", in
 	// the coach's time zone. A body without them, as older apps send, keeps them.
 	DaysOff []string `json:"daysOff"`
+	// MeetingLink is where all online sessions take place, "" without one. Only
+	// people with a session see it. A body without it, as older apps send, keeps it.
+	MeetingLink *string `json:"meetingLink"`
 }
 
 // Window is one stretch of a weekday, in minutes since midnight in the coach's
@@ -76,6 +80,9 @@ type Booking struct {
 	Upcoming bool `json:"upcoming"`
 	// AccountDeleted is true once the other person deleted their account.
 	AccountDeleted bool `json:"accountDeleted"`
+	// MeetingLink is where to join an upcoming online session, "" if the coach
+	// hasn't given one and for every other session.
+	MeetingLink string `json:"meetingLink"`
 }
 
 func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
@@ -90,6 +97,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
 		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
+		MeetingLink: b.MeetingLink,
 	}
 }
 
@@ -101,8 +109,9 @@ const (
 )
 
 const (
-	minutesPerDay = 24 * 60
-	maxDaysOff    = 100
+	minutesPerDay  = 24 * 60
+	maxDaysOff     = 100
+	maxMeetingLink = 500
 )
 
 var sessionLengths = []int{30, 45, 60, 90}
@@ -140,7 +149,26 @@ func validateHours(h *Hours) error {
 			return apierror.Validation("windows on the same day must not overlap")
 		}
 	}
+	if err := validateMeetingLink(h); err != nil {
+		return err
+	}
 	return validateDaysOff(h)
+}
+
+// validateMeetingLink accepts any https address, because coaches use different
+// services. Others get to tap it, so nothing else that could be a link is.
+func validateMeetingLink(h *Hours) error {
+	if h.MeetingLink == nil || *h.MeetingLink == "" {
+		return nil
+	}
+	if len(*h.MeetingLink) > maxMeetingLink {
+		return apierror.Validation(fmt.Sprintf("meetingLink can have up to %d characters", maxMeetingLink))
+	}
+	link, err := url.Parse(*h.MeetingLink)
+	if err != nil || link.Scheme != "https" || link.User != nil || !strings.Contains(link.Hostname(), ".") || strings.ContainsAny(*h.MeetingLink, " \t\n\r") {
+		return apierror.Validation("meetingLink must be a link that starts with https://")
+	}
+	return nil
 }
 
 func validateDaysOff(h *Hours) error {
