@@ -174,22 +174,38 @@ func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoach
 	return items, nil
 }
 
-const setReviewReply = `-- name: SetReviewReply :execrows
-UPDATE reviews SET reply = $1 WHERE id = $2 AND coach_user_id = $3
+const setReviewReply = `-- name: SetReviewReply :one
+WITH own AS (
+    SELECT o.id, (o.rating = $1 AND o.comment = $2)::bool AS unchanged
+    FROM reviews o
+    WHERE o.id = $3 AND o.coach_user_id = $4
+    FOR UPDATE
+), saved AS (
+    UPDATE reviews r SET reply = $5 FROM own WHERE r.id = own.id AND own.unchanged
+)
+SELECT own.unchanged FROM own
 `
 
 type SetReviewReplyParams struct {
-	Reply       *string   `json:"reply"`
+	Rating      int32     `json:"rating"`
+	Comment     string    `json:"comment"`
 	ID          uuid.UUID `json:"id"`
 	CoachUserID uuid.UUID `json:"coach_user_id"`
+	Reply       *string   `json:"reply"`
 }
 
-func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (int64, error) {
-	result, err := q.db.Exec(ctx, setReviewReply, arg.Reply, arg.ID, arg.CoachUserID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// Saves nothing, and returns false, if the review no longer says what the coach read.
+func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (bool, error) {
+	row := q.db.QueryRow(ctx, setReviewReply,
+		arg.Rating,
+		arg.Comment,
+		arg.ID,
+		arg.CoachUserID,
+		arg.Reply,
+	)
+	var unchanged bool
+	err := row.Scan(&unchanged)
+	return unchanged, err
 }
 
 const upsertReview = `-- name: UpsertReview :one

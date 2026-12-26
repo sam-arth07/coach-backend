@@ -231,7 +231,8 @@ type Querier interface {
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
-	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (int64, error)
+	// Saves nothing, and returns false, if the review no longer says what the coach read.
+	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (bool, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error

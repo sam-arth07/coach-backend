@@ -53,8 +53,17 @@ WHERE r.coach_user_id = $1
 ORDER BY r.created_at DESC
 LIMIT $2 OFFSET $3;
 
--- name: SetReviewReply :execrows
-UPDATE reviews SET reply = sqlc.narg('reply') WHERE id = sqlc.arg('id') AND coach_user_id = sqlc.arg('coach_user_id');
+-- name: SetReviewReply :one
+-- Saves nothing, and returns false, if the review no longer says what the coach read.
+WITH own AS (
+    SELECT o.id, (o.rating = sqlc.arg('rating') AND o.comment = sqlc.arg('comment'))::bool AS unchanged
+    FROM reviews o
+    WHERE o.id = sqlc.arg('id') AND o.coach_user_id = sqlc.arg('coach_user_id')
+    FOR UPDATE
+), saved AS (
+    UPDATE reviews r SET reply = sqlc.narg('reply') FROM own WHERE r.id = own.id AND own.unchanged
+)
+SELECT own.unchanged FROM own;
 
 -- name: CountReviewsByCoach :one
 SELECT COUNT(*) FROM reviews WHERE coach_user_id = $1;

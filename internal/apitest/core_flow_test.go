@@ -348,7 +348,11 @@ func TestCoachAnswersAReview(t *testing.T) {
 	}
 	answer := "/me/reviews/" + got.ID + "/reply"
 
-	a.do(c, "PUT", answer, obj{"reply": "  Thank you, Ravi!\n"}, http.StatusNoContent, nil)
+	to := func(rating int, comment, reply string) obj {
+		return obj{"reply": reply, "rating": rating, "comment": comment}
+	}
+
+	a.do(c, "PUT", answer, to(4, "Patient", "  Thank you, Ravi!\n"), http.StatusNoContent, nil)
 	if got := a.reviews(c)[0]; got.Reply == nil || *got.Reply != "Thank you, Ravi!" {
 		t.Errorf("review = %+v, want it answered", got)
 	}
@@ -362,18 +366,22 @@ func TestCoachAnswersAReview(t *testing.T) {
 		t.Errorf("%q is still the answer to a review that was rewritten", *got.Reply)
 	}
 
-	a.do(c, "PUT", answer, obj{"reply": "Sorry about that"}, http.StatusNoContent, nil)
-	a.do(c, "PUT", answer, obj{"reply": " "}, http.StatusNoContent, nil)
+	a.wantCode(c, "PUT", answer, to(4, "Patient", "Thank you!"), http.StatusConflict, "REVIEW_CHANGED")
+	if got := a.reviews(c)[0]; got.Reply != nil {
+		t.Errorf("%q was written for the review as it was before", *got.Reply)
+	}
+	a.do(c, "PUT", answer, to(1, "Never on time", "Sorry about that"), http.StatusNoContent, nil)
+	a.do(c, "PUT", answer, to(1, "Never on time", " "), http.StatusNoContent, nil)
 	if got := a.reviews(c)[0]; got.Reply != nil {
 		t.Errorf("answer after taking it back = %q", *got.Reply)
 	}
 	for _, u := range []*user{learner, other} {
-		a.do(u, "PUT", answer, obj{"reply": "Not mine"}, http.StatusNotFound, nil)
+		a.do(u, "PUT", answer, to(1, "Never on time", "Not mine"), http.StatusNotFound, nil)
 	}
-	a.do(c, "PUT", "/me/reviews/nonsense/reply", obj{"reply": "x"}, http.StatusNotFound, nil)
-	a.do(c, "PUT", answer, obj{}, http.StatusUnprocessableEntity, nil)
-	a.do(c, "PUT", answer, obj{"reply": strings.Repeat("é", 1001)}, http.StatusUnprocessableEntity, nil)
-	a.do(nil, "PUT", answer, obj{"reply": "x"}, http.StatusUnauthorized, nil)
+	a.do(c, "PUT", "/me/reviews/nonsense/reply", to(1, "Never on time", "x"), http.StatusNotFound, nil)
+	a.do(c, "PUT", answer, obj{"reply": "Sorry"}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "PUT", answer, to(1, "Never on time", strings.Repeat("é", 1001)), http.StatusUnprocessableEntity, nil)
+	a.do(nil, "PUT", answer, to(1, "Never on time", "x"), http.StatusUnauthorized, nil)
 }
 
 func TestOwnReviewCanBeReadBack(t *testing.T) {

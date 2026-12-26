@@ -54,7 +54,7 @@ type reviewStore interface {
 	GetReviewBy(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (*sqlcgen.GetReviewByCoacheeRow, error)
 	ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error)
 	CountReviews(ctx context.Context, coachUserID uuid.UUID) (int64, error)
-	SetReply(ctx context.Context, coachUserID, reviewID uuid.UUID, reply string) (bool, error)
+	SetReply(ctx context.Context, arg sqlcgen.SetReviewReplyParams) error
 }
 
 type Handler struct {
@@ -200,8 +200,10 @@ func (h *Handler) getMyReview(w http.ResponseWriter, r *http.Request) {
 // maxReplyLen is in characters.
 const maxReplyLen = 1000
 
-// putReply handles PUT /me/reviews/{reviewId}/reply with {"reply": "..."}. Only
-// the coach the review is about can answer it. An empty text takes the answer back.
+// putReply handles PUT /me/reviews/{reviewId}/reply . Only the coach the
+// review is about can answer it. The rating and comment are those the coach read:
+// the learner may have changed them meanwhile, and the answer isn't to that. An
+// empty reply takes the answer back.
 func (h *Handler) putReply(w http.ResponseWriter, r *http.Request) {
 	u, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -214,10 +216,13 @@ func (h *Handler) putReply(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	var req struct {
-		Reply *string `json:"reply"`
+		Reply   *string `json:"reply"`
+		Rating  *int32  `json:"rating"`
+		Comment *string `json:"comment"`
 	}
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Reply == nil {
-		apierror.Write(w, r, apierror.Validation("reply is required"))
+	err = json.NewDecoder(r.Body).Decode(&req)
+	if err != nil || req.Reply == nil || req.Rating == nil || req.Comment == nil {
+		apierror.Write(w, r, apierror.Validation("reply, rating and comment are required"))
 		return
 	}
 	reply := strings.TrimSpace(*req.Reply)
@@ -225,13 +230,12 @@ func (h *Handler) putReply(w http.ResponseWriter, r *http.Request) {
 		apierror.Write(w, r, apierror.Validation(fmt.Sprintf("reply can have up to %d characters", maxReplyLen)))
 		return
 	}
-	found, err := h.repo.SetReply(r.Context(), u.ID, id, reply)
-	if err != nil {
-		apierror.Write(w, r, err)
-		return
+	arg := sqlcgen.SetReviewReplyParams{ID: id, CoachUserID: u.ID, Rating: *req.Rating, Comment: *req.Comment}
+	if reply != "" {
+		arg.Reply = &reply
 	}
-	if !found {
-		apierror.Write(w, r, apierror.NotFound("review not found"))
+	if err := h.repo.SetReply(r.Context(), arg); err != nil {
+		apierror.Write(w, r, err)
 		return
 	}
 	w.WriteHeader(http.StatusNoContent)

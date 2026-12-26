@@ -10,12 +10,14 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/sqlcgen"
 )
 
@@ -96,18 +98,24 @@ func (r *Repository) CountReviews(ctx context.Context, coachUserID uuid.UUID) (i
 	return count, nil
 }
 
+var (
+	errReviewNotFound = apierror.NotFound("review not found")
+	errReviewChanged  = apierror.New(http.StatusConflict, "REVIEW_CHANGED", "the learner has changed this review")
+)
+
 // SetReply saves the coach's answer to a review they received, replacing an
-// earlier one. An empty reply removes it. False if it isn't their review.
-func (r *Repository) SetReply(ctx context.Context, coachUserID, reviewID uuid.UUID, reply string) (bool, error) {
-	arg := sqlcgen.SetReviewReplyParams{ID: reviewID, CoachUserID: coachUserID}
-	if reply != "" {
-		arg.Reply = &reply
+// earlier one, as long as the review still has the rating and comment in arg.
+func (r *Repository) SetReply(ctx context.Context, arg sqlcgen.SetReviewReplyParams) error {
+	unchanged, err := r.q.SetReviewReply(ctx, arg)
+	switch {
+	case errors.Is(err, pgx.ErrNoRows):
+		return errReviewNotFound
+	case err != nil:
+		return fmt.Errorf("save reply: %w", err)
+	case !unchanged:
+		return errReviewChanged
 	}
-	n, err := r.q.SetReviewReply(ctx, arg)
-	if err != nil {
-		return false, fmt.Errorf("save reply: %w", err)
-	}
-	return n > 0, nil
+	return nil
 }
 
 // EraseUser removes the reviews a coach received, and the name from those a
