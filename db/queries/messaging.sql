@@ -1,6 +1,7 @@
 -- name: ListThreadsAsCoach :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
@@ -19,6 +20,7 @@ SELECT count(*) FROM threads WHERE coach_user_id = $1;
 -- name: ListThreadsAsCoachee :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
@@ -40,6 +42,7 @@ SELECT * FROM threads WHERE id = $1;
 -- name: GetThreadWithNamesByID :one
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted

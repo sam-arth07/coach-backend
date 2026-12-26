@@ -56,9 +56,11 @@ type ThreadWithNames struct {
 	LastMessageAt      pgtype.Timestamptz
 	UnreadByCoach      bool
 	UnreadByCoachee    bool
-	CoachName          string
-	CoacheeName        string
-	AccountDeleted     bool
+	// NewestSentAt is when the newest message was sent.
+	NewestSentAt   pgtype.Timestamptz
+	CoachName      string
+	CoacheeName    string
+	AccountDeleted bool
 }
 
 func fromListThreadsAsCoachRow(row sqlcgen.ListThreadsAsCoachRow) ThreadWithNames {
@@ -70,6 +72,7 @@ func fromListThreadsAsCoachRow(row sqlcgen.ListThreadsAsCoachRow) ThreadWithName
 		LastMessageAt:      row.LastMessageAt,
 		UnreadByCoach:      row.UnreadByCoach,
 		UnreadByCoachee:    row.UnreadByCoachee,
+		NewestSentAt:       row.NewestSentAt,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
 		AccountDeleted:     row.AccountDeleted,
@@ -85,6 +88,7 @@ func fromListThreadsAsCoacheeRow(row sqlcgen.ListThreadsAsCoacheeRow) ThreadWith
 		LastMessageAt:      row.LastMessageAt,
 		UnreadByCoach:      row.UnreadByCoach,
 		UnreadByCoachee:    row.UnreadByCoachee,
+		NewestSentAt:       row.NewestSentAt,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
 		AccountDeleted:     row.AccountDeleted,
@@ -100,6 +104,7 @@ func fromGetThreadWithNamesByIDRow(row sqlcgen.GetThreadWithNamesByIDRow) Thread
 		LastMessageAt:      row.LastMessageAt,
 		UnreadByCoach:      row.UnreadByCoach,
 		UnreadByCoachee:    row.UnreadByCoachee,
+		NewestSentAt:       row.NewestSentAt,
 		CoachName:          row.CoachName,
 		CoacheeName:        row.CoacheeName,
 		AccountDeleted:     row.AccountDeleted,

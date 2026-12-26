@@ -18,6 +18,10 @@ type QueryThread struct {
 	// unread_by_coach/unread_by_coachee applies to the viewer — see
 	// unreadForViewer in service.go. It is never a stored column itself.
 	Unread bool `json:"unread"`
+	// SeenUntilEpochMs is when the newest message was sent, if the other person
+	// has been shown all of them, null if not. A time rather than a yes or no,
+	// so that a client that holds an old answer can't take it for a later message.
+	SeenUntilEpochMs *int64 `json:"seenUntilEpochMs"`
 	// AccountDeleted is true once the other person deleted their account. The
 	// conversation can still be read, but nothing can be sent in it.
 	AccountDeleted bool `json:"accountDeleted"`
