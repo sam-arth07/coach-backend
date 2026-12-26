@@ -1,6 +1,6 @@
 // Package booking lets a coachee book a session in the hours a coach set. The
 // coach doesn't have to accept it, and either side can cancel. It owns
-// booking_settings, booking_hours, booking_days_off and bookings. No money moves through the app:
+// booking_settings, booking_hours, booking_days_off, booking_closed_times and bookings. No money moves through the app:
 // the price is only recorded.
 package booking
 
@@ -39,6 +39,19 @@ type Window struct {
 type Slots struct {
 	SessionMinutes  *int    `json:"sessionMinutes"`
 	StartsAtEpochMs []int64 `json:"startsAtEpochMs"`
+}
+
+// Times is a coach's own view of Slots, with the ones they closed.
+type Times struct {
+	SessionMinutes *int   `json:"sessionMinutes"`
+	Times          []Time `json:"times"`
+}
+
+// Time is one session a coach could have. Booked ones aren't among them.
+type Time struct {
+	StartsAtEpochMs int64 `json:"startsAtEpochMs"`
+	// Closed is true when the coach doesn't want to be booked at that time.
+	Closed bool `json:"closed"`
 }
 
 // Booking is one session as both sides see it.

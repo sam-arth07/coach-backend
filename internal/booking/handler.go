@@ -63,6 +63,41 @@ func (h *Handler) putHours(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, saved, err)
 }
 
+func (h *Handler) getTimes(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACH")
+	if !ok {
+		return
+	}
+	times, err := h.repo.Times(r.Context(), u.ID)
+	respond(w, r, http.StatusOK, times, err)
+}
+
+// putTime handles PUT /me/session-times/{startsAtEpochMs} with {"closed": true|false}.
+func (h *Handler) putTime(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACH")
+	if !ok {
+		return
+	}
+	startsAt, err := strconv.ParseInt(chi.URLParam(r, "startsAtEpochMs"), 10, 64)
+	if err != nil {
+		apierror.Write(w, r, apierror.Validation("startsAtEpochMs must be a number"))
+		return
+	}
+	var body struct {
+		Closed *bool `json:"closed"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Closed == nil {
+		apierror.Write(w, r, apierror.Validation("closed must be true or false"))
+		return
+	}
+	if err := h.repo.SetClosed(r.Context(), u.ID, time.UnixMilli(startsAt), *body.Closed); err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	times, err := h.repo.Times(r.Context(), u.ID)
+	respond(w, r, http.StatusOK, times, err)
+}
+
 // getSlots is public like the rest of a coach's page.
 func (h *Handler) getSlots(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(w, r, "coach not found")

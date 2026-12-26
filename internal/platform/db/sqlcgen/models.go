@@ -33,6 +33,12 @@ type Booking struct {
 	ReviewAskedAt    pgtype.Timestamptz `json:"review_asked_at"`
 }
 
+type BookingClosedTime struct {
+	CoachUserID uuid.UUID          `json:"coach_user_id"`
+	StartsAt    pgtype.Timestamptz `json:"starts_at"`
+	EndsAt      pgtype.Timestamptz `json:"ends_at"`
+}
+
 type BookingDaysOff struct {
 	CoachUserID uuid.UUID   `json:"coach_user_id"`
 	Day         pgtype.Date `json:"day"`

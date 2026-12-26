@@ -1,6 +1,7 @@
 package booking
 
 import (
+	"cmp"
 	"context"
 	"errors"
 	"fmt"
@@ -163,6 +164,7 @@ type schedule struct {
 	deliveryMode string // REMOTE | IN_PERSON | BOTH
 	price        int32
 	slots        []time.Time
+	closed       []time.Time // would be free if the coach hadn't closed them
 }
 
 // getSchedule returns nil when the coach can't be booked: no hours, or a
@@ -214,9 +216,85 @@ func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID, moving 
 	if moving != nil {
 		slots = slices.DeleteFunc(slots, moving.start.Equal)
 	}
+	open, closed, err := r.withoutClosed(ctx, coachID, slots, length)
+	if err != nil {
+		return nil, err
+	}
 	return &schedule{
-		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession, slots: slots,
+		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession, slots: open, closed: closed,
 	}, nil
+}
+
+func (r *Repository) withoutClosed(ctx context.Context, coachID uuid.UUID, slots []time.Time, length time.Duration) (open, closed []time.Time, err error) {
+	rows, err := r.q.ListClosedTimes(ctx, sqlcgen.ListClosedTimesParams{CoachUserID: coachID, FromTime: timestamp(time.Now())})
+	if err != nil {
+		return nil, nil, fmt.Errorf("list closed times: %w", err)
+	}
+	for _, start := range slots {
+		slot := interval{start, start.Add(length)}
+		if slices.ContainsFunc(rows, func(row sqlcgen.ListClosedTimesRow) bool {
+			return slot.overlaps(interval{row.StartsAt.Time, row.EndsAt.Time})
+		}) {
+			closed = append(closed, start)
+		} else {
+			open = append(open, start)
+		}
+	}
+	return open, closed, nil
+}
+
+// Times lists a coach's own times that aren't booked, closed ones included.
+func (r *Repository) Times(ctx context.Context, coachID uuid.UUID) (Times, error) {
+	out := Times{Times: []Time{}}
+	s, err := r.getSchedule(ctx, coachID, nil)
+	if err != nil || s == nil {
+		return out, err
+	}
+	minutes := int(s.length / time.Minute)
+	out.SessionMinutes = &minutes
+	for _, t := range s.slots {
+		out.Times = append(out.Times, Time{StartsAtEpochMs: t.UnixMilli()})
+	}
+	for _, t := range s.closed {
+		out.Times = append(out.Times, Time{StartsAtEpochMs: t.UnixMilli(), Closed: true})
+	}
+	slices.SortFunc(out.Times, func(a, b Time) int { return cmp.Compare(a.StartsAtEpochMs, b.StartsAtEpochMs) })
+	return out, nil
+}
+
+// SetClosed takes one of the coach's times off the ones that can be booked, or
+// puts it back. A learner who books it at the same moment keeps their session.
+func (r *Repository) SetClosed(ctx context.Context, coachID uuid.UUID, startsAt time.Time, closed bool) error {
+	s, err := r.getSchedule(ctx, coachID, nil)
+	if err != nil {
+		return err
+	}
+	if s == nil {
+		return errSlotTaken
+	}
+	isClosed := slices.ContainsFunc(s.closed, startsAt.Equal)
+	switch {
+	case !isClosed && !slices.ContainsFunc(s.slots, startsAt.Equal):
+		return errSlotTaken
+	case isClosed == closed:
+		return nil
+	case !closed:
+		if err := r.q.OpenTime(ctx, sqlcgen.OpenTimeParams{
+			CoachUserID: coachID, FromTime: timestamp(startsAt), ToTime: timestamp(startsAt.Add(s.length)),
+		}); err != nil {
+			return fmt.Errorf("open time: %w", err)
+		}
+		return nil
+	}
+	if err := r.q.CloseTime(ctx, sqlcgen.CloseTimeParams{
+		CoachUserID: coachID, StartsAt: timestamp(startsAt), EndsAt: timestamp(startsAt.Add(s.length)),
+	}); err != nil {
+		return fmt.Errorf("close time: %w", err)
+	}
+	if err := r.q.DeletePastClosedTimes(ctx, coachID); err != nil {
+		return fmt.Errorf("delete past closed times: %w", err)
+	}
+	return nil
 }
 
 // FreeSlots lists the times a coach can be booked at.
