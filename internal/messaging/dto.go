@@ -8,12 +8,14 @@ package messaging
 // repository.go) so profile edits show up immediately without a denormalized
 // copy to keep in sync.
 type QueryThread struct {
-	ID                   string `json:"id"`
-	CoachID              string `json:"coachId"`
-	CoachName            string `json:"coachName"`
-	CoacheeName          string `json:"coacheeName"`
-	LastMessagePreview   string `json:"lastMessagePreview"`
-	LastMessageAtEpochMs int64  `json:"lastMessageAtEpochMs"`
+	ID          string `json:"id"`
+	CoachID     string `json:"coachId"`
+	CoachName   string `json:"coachName"`
+	CoacheeName string `json:"coacheeName"`
+	// PhotoRef is the other person's photo, null if they have none.
+	PhotoRef             *string `json:"photoRef"`
+	LastMessagePreview   string  `json:"lastMessagePreview"`
+	LastMessageAtEpochMs int64   `json:"lastMessageAtEpochMs"`
 	// Unread is computed per-request from whichever of
 	// unread_by_coach/unread_by_coachee applies to the viewer — see
 	// unreadForViewer in service.go. It is never a stored column itself.

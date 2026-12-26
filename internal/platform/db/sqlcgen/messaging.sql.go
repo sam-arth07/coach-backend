@@ -194,6 +194,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id
@@ -215,6 +216,8 @@ type GetThreadWithNamesByIDRow struct {
 	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	CoachPhotoRef      *string            `json:"coach_photo_ref"`
+	CoacheePhotoRef    *string            `json:"coachee_photo_ref"`
 	AccountDeleted     bool               `json:"account_deleted"`
 }
 
@@ -233,6 +236,8 @@ func (q *Queries) GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (Get
 		&i.NewestSentAt,
 		&i.CoachName,
 		&i.CoacheeName,
+		&i.CoachPhotoRef,
+		&i.CoacheePhotoRef,
 		&i.AccountDeleted,
 	)
 	return i, err
@@ -389,6 +394,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id
@@ -420,6 +426,8 @@ type ListThreadsAsCoachRow struct {
 	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	CoachPhotoRef      *string            `json:"coach_photo_ref"`
+	CoacheePhotoRef    *string            `json:"coachee_photo_ref"`
 	AccountDeleted     bool               `json:"account_deleted"`
 }
 
@@ -450,6 +458,8 @@ func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoach
 			&i.NewestSentAt,
 			&i.CoachName,
 			&i.CoacheeName,
+			&i.CoachPhotoRef,
+			&i.CoacheePhotoRef,
 			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
@@ -468,6 +478,7 @@ SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
+       cp.photo_ref AS coach_photo_ref, cop.photo_ref AS coachee_photo_ref,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
 FROM threads t
 JOIN users coach ON coach.id = t.coach_user_id
@@ -499,6 +510,8 @@ type ListThreadsAsCoacheeRow struct {
 	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
+	CoachPhotoRef      *string            `json:"coach_photo_ref"`
+	CoacheePhotoRef    *string            `json:"coachee_photo_ref"`
 	AccountDeleted     bool               `json:"account_deleted"`
 }
 
@@ -528,6 +541,8 @@ func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoa
 			&i.NewestSentAt,
 			&i.CoachName,
 			&i.CoacheeName,
+			&i.CoachPhotoRef,
+			&i.CoacheePhotoRef,
 			&i.AccountDeleted,
 		); err != nil {
 			return nil, err
