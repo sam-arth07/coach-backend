@@ -30,6 +30,8 @@ var pageTemplate = template.Must(template.New("page").Parse(pageHTML))
 type page struct {
 	// Coach is nil when there is nobody to show.
 	Coach *Coach
+	// Failed means that trying again may help.
+	Failed bool
 	// Photo is absolute, because the preview in a chat needs that.
 	Photo string
 	// Rating is empty until someone has rated the coach.
@@ -49,6 +51,7 @@ func (h *Handler) getCoachPage(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		slog.ErrorContext(r.Context(), "coach page", "error", err)
 		status = http.StatusInternalServerError
+		content.Failed = true
 	default:
 		content.Coach = &coach
 		content.Photo = absoluteURL(r, coach.PhotoURL)

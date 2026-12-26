@@ -37,10 +37,13 @@
   <p>{{$.Place}}</p>
   {{with .Bio}}<p class="bio">{{.}}</p>{{end}}
   <a class="open" href="{{$.AppLink}}">Open in the app</a>
+{{else}}{{if .Failed}}
+  <h1>Something went wrong</h1>
+  <p>Please try again in a moment.</p>
 {{else}}
   <h1>This page isn't available</h1>
   <p>The coach may have left, or the link is incomplete.</p>
-{{end}}
+{{end}}{{end}}
   <p>No app yet? <a class="get" href="{{.Download}}">Get it for Android</a></p>
 </main>
 </body>
