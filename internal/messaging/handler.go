@@ -319,12 +319,23 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Before anything else is checked: what was fine when the first attempt was
+	// stored, such as a suggested time, may not be any more.
+	requestID := optionalUUID(req.RequestID)
+	if sent, err := h.repo.SentMessage(r.Context(), thread.ID, isCoach, requestID); err != nil {
+		apierror.Write(w, r, err)
+		return
+	} else if sent != nil {
+		writeJSON(w, http.StatusOK, h.toQueryMessage(*sent))
+		return
+	}
+
 	body, err := h.messageBody(r.Context(), u.ID, isCoach, req)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
 	}
-	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, body, optionalUUID(req.RequestID))
+	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, body, requestID)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return

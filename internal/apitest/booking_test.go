@@ -429,7 +429,8 @@ func TestCoachSuggestsATimeInTheChat(t *testing.T) {
 	path := "/threads/" + th.ID + "/messages"
 	startsAt := a.slots(c)[3]
 
-	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt, "requestId": uuid.NewString()}, http.StatusCreated, nil)
+	suggestion := obj{"suggestedStartsAtEpochMs": startsAt, "requestId": uuid.NewString()}
+	a.do(c, "POST", path, suggestion, http.StatusCreated, nil)
 
 	msgs := a.messagesAfter(learner, th.ID, "")
 	got := msgs[len(msgs)-1]
@@ -446,6 +447,8 @@ func TestCoachSuggestsATimeInTheChat(t *testing.T) {
 	// It is free until someone books it, and can't be suggested after that.
 	a.book(learner, c, startsAt)
 	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusConflict, "SLOT_TAKEN")
+	// A retry of the one that was sent is still answered with it.
+	a.do(c, "POST", path, suggestion, http.StatusOK, nil)
 
 	free := a.slots(c)[0]
 	a.do(learner, "POST", path, obj{"suggestedStartsAtEpochMs": free}, http.StatusForbidden, nil)

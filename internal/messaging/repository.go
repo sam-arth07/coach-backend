@@ -283,6 +283,24 @@ func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, sen
 	return msg, true, nil
 }
 
+// SentMessage is what the sender already stored with requestID in this thread,
+// nil if there is nothing.
+func (r *Repository) SentMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, requestID pgtype.UUID) (*sqlcgen.Message, error) {
+	if !requestID.Valid {
+		return nil, nil
+	}
+	msg, err := r.q.GetMessageByRequestID(ctx, sqlcgen.GetMessageByRequestIDParams{
+		ThreadID: threadID, SenderIsCoach: senderIsCoach, RequestID: requestID,
+	})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, fmt.Errorf("get message by request id: %w", err)
+	}
+	return &msg, nil
+}
+
 func refuseDeleted(ctx context.Context, qtx *sqlcgen.Queries, coachUserID, coacheeUserID uuid.UUID) error {
 	deleted, err := qtx.LockUsersForMessage(ctx, sqlcgen.LockUsersForMessageParams{
 		CoachUserID: coachUserID, CoacheeUserID: coacheeUserID,
