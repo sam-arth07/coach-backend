@@ -27,7 +27,7 @@ DELETE FROM learner_notes WHERE coach_user_id = sqlc.arg('user_id') OR coachee_u
 -- Everyone who booked this coach, or whom the coach has a note about. Whoever
 -- comes next is first, then those without a session ahead, last seen first.
 SELECT t.id AS thread_id, COALESCE(cop.name, '')::text AS name, cop.photo_ref,
-       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note,
+       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
        s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id

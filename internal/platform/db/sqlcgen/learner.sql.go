@@ -105,7 +105,7 @@ func (q *Queries) GetLearner(ctx context.Context, arg GetLearnerParams) (GetLear
 
 const listLearners = `-- name: ListLearners :many
 SELECT t.id AS thread_id, COALESCE(cop.name, '')::text AS name, cop.photo_ref,
-       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note,
+       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
        s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id
@@ -139,6 +139,7 @@ type ListLearnersRow struct {
 	PhotoRef       *string            `json:"photo_ref"`
 	AccountDeleted bool               `json:"account_deleted"`
 	Note           string             `json:"note"`
+	Goal           string             `json:"goal"`
 	SessionsDone   int64              `json:"sessions_done"`
 	UnpaidSessions int64              `json:"unpaid_sessions"`
 	LastSessionAt  pgtype.Timestamptz `json:"last_session_at"`
@@ -167,6 +168,7 @@ func (q *Queries) ListLearners(ctx context.Context, arg ListLearnersParams) ([]L
 			&i.PhotoRef,
 			&i.AccountDeleted,
 			&i.Note,
+			&i.Goal,
 			&i.SessionsDone,
 			&i.UnpaidSessions,
 			&i.LastSessionAt,

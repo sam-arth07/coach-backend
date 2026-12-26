@@ -170,6 +170,11 @@ func TestCoachReadsTheGoalOfTheirLearner(t *testing.T) {
 	if l := a.learnerOf(c, thread); l.Goal != "Run 10 km by June" {
 		t.Errorf("the coach reads %q", l.Goal)
 	}
+	var listed struct{ Items []learner.Listed }
+	a.do(c, "GET", "/me/learners", nil, http.StatusOK, &listed)
+	if len(listed.Items) != 1 || listed.Items[0].Goal != "Run 10 km by June" {
+		t.Errorf("listed = %+v", listed.Items)
+	}
 	a.do(c, "PUT", "/me/learners/"+thread+"/note", obj{"text": "x"}, http.StatusOK, nil)
 	if p := save(obj{"goal": ""}, http.StatusOK); p.Goal != "" {
 		t.Errorf("goal = %q after it was removed", p.Goal)
