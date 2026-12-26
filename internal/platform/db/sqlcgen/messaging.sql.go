@@ -92,7 +92,7 @@ func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 }
 
 const getMessageByRequestID = `-- name: GetMessageByRequestID :one
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
 `
 
 type GetMessageByRequestIDParams struct {
@@ -112,6 +112,7 @@ func (q *Queries) GetMessageByRequestID(ctx context.Context, arg GetMessageByReq
 		&i.SentAt,
 		&i.Seq,
 		&i.RequestID,
+		&i.PhotoKey,
 	)
 	return i, err
 }
@@ -227,10 +228,10 @@ func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, 
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
-VALUES ($1, $2, $3, $4, clock_timestamp())
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, photo_key, sent_at)
+VALUES ($1, $2, $3, $4, $5, clock_timestamp())
 ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
-RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id
+RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key
 `
 
 type InsertMessageParams struct {
@@ -238,6 +239,7 @@ type InsertMessageParams struct {
 	SenderIsCoach bool        `json:"sender_is_coach"`
 	Text          string      `json:"text"`
 	RequestID     pgtype.UUID `json:"request_id"`
+	PhotoKey      *string     `json:"photo_key"`
 }
 
 // clock_timestamp(), not now(): the transaction may have waited for the lock.
@@ -248,6 +250,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.SenderIsCoach,
 		arg.Text,
 		arg.RequestID,
+		arg.PhotoKey,
 	)
 	var i Message
 	err := row.Scan(
@@ -258,6 +261,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.SentAt,
 		&i.Seq,
 		&i.RequestID,
+		&i.PhotoKey,
 	)
 	return i, err
 }
@@ -282,7 +286,7 @@ func (q *Queries) InsertThreadIfNotExists(ctx context.Context, arg InsertThreadI
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
 `
 
 type ListMessagesAfterParams struct {
@@ -307,6 +311,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 			&i.SentAt,
 			&i.Seq,
 			&i.RequestID,
+			&i.PhotoKey,
 		); err != nil {
 			return nil, err
 		}
@@ -319,7 +324,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesByThread = `-- name: ListMessagesByThread :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id FROM messages WHERE thread_id = $1 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key FROM messages WHERE thread_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error) {
@@ -339,6 +344,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 			&i.SentAt,
 			&i.Seq,
 			&i.RequestID,
+			&i.PhotoKey,
 		); err != nil {
 			return nil, err
 		}
@@ -562,5 +568,18 @@ UPDATE threads SET unread_by_coachee = false WHERE id = $1 AND unread_by_coachee
 
 func (q *Queries) MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error {
 	_, err := q.db.Exec(ctx, markThreadReadByCoachee, id)
+	return err
+}
+
+const removeMessagePhotosOfUser = `-- name: RemoveMessagePhotosOfUser :exec
+UPDATE messages m SET photo_key = NULL
+FROM threads t
+WHERE t.id = m.thread_id AND m.photo_key IS NOT NULL
+  AND ((m.sender_is_coach AND t.coach_user_id = $1)
+    OR (NOT m.sender_is_coach AND t.coachee_user_id = $1))
+`
+
+func (q *Queries) RemoveMessagePhotosOfUser(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, removeMessagePhotosOfUser, userID)
 	return err
 }

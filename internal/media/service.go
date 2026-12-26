@@ -1,10 +1,10 @@
 // Package media implements the presigned-upload flow described in
 // docs/backend-implementation-guide.md §6: the client asks for a short-lived
-// upload URL, PUTs the photo there, and puts the ref it was given on a profile.
+// upload URL, PUTs the photo there, and puts the ref it was given on a profile or in a message.
 // There is no separate "confirm" call.
 //
-// There is no `media` table and no other state here. The profile domains
-// (coach, coachee) store the photo's key in their own columns, and
+// There is no `media` table and no other state here. The domains that
+// show photos (coach, coachee, messaging) store the photo's key in their own columns, and
 // storage.Refs turns it into the address clients load it from.
 package media
 
@@ -19,7 +19,7 @@ import (
 )
 
 // contentTypeExtensions is the allowlist of accepted upload content types.
-// This endpoint backs marketplace profile-photo uploads, not a general file
+// This endpoint backs profile and chat photos, not a general file
 // store — arbitrary content types (video, pdf, executables, ...) are
 // rejected outright rather than passed through to storage.
 var contentTypeExtensions = map[string]string{

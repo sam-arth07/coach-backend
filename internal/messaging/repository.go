@@ -226,11 +226,23 @@ func (r *Repository) CoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 	return stats, nil
 }
 
+// Body is what a message consists of: a text or a photo.
+type Body struct {
+	text     string
+	photoKey *string
+}
+
+func TextBody(text string) Body { return Body{text: text} }
+
+// PhotoBody takes the photo's storage key. The text is the preview and the
+// notification, and all that remains once the sender's photos are deleted.
+func PhotoBody(key string) Body { return Body{text: "📷 Photo", photoKey: &key} }
+
 // SendMessage adds a message to an existing thread. senderIsCoach must already
 // have been derived via participantRole from the caller's session, never taken
 // from the request body. If the sender already used requestID in this thread,
 // it returns that earlier message with created false.
-func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, senderIsCoach bool, text string, requestID pgtype.UUID) (msg sqlcgen.Message, created bool, err error) {
+func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, senderIsCoach bool, body Body, requestID pgtype.UUID) (msg sqlcgen.Message, created bool, err error) {
 	tx, err := r.pool.Begin(ctx)
 	if err != nil {
 		return sqlcgen.Message{}, false, fmt.Errorf("begin tx: %w", err)
@@ -240,7 +252,7 @@ func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, sen
 	if err := refuseDeleted(ctx, r.q.WithTx(tx), thread.CoachUserID, thread.CoacheeUserID); err != nil {
 		return sqlcgen.Message{}, false, err
 	}
-	msg, err = r.appendMessage(ctx, tx, thread.ID, senderIsCoach, text, requestID)
+	msg, err = r.appendMessage(ctx, tx, thread.ID, senderIsCoach, body, requestID)
 	if errors.Is(err, errAlreadySent) {
 		// Undo the thread's new preview and unread flag along with it.
 		if err := tx.Rollback(ctx); err != nil {
@@ -283,11 +295,11 @@ var errAlreadySent = errors.New("message was already sent")
 // appendMessage is the only way a message gets into a thread, so the other side
 // is always notified. It needs the transaction: updating the thread first is
 // what keeps messages in order, see MarkThreadMessaged in the queries.
-func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid.UUID, senderIsCoach bool, text string, requestID pgtype.UUID) (sqlcgen.Message, error) {
+func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid.UUID, senderIsCoach bool, body Body, requestID pgtype.UUID) (sqlcgen.Message, error) {
 	qtx := r.q.WithTx(tx)
 	if err := qtx.MarkThreadMessaged(ctx, sqlcgen.MarkThreadMessagedParams{
 		ID:            threadID,
-		Preview:       truncatePreview(text),
+		Preview:       truncatePreview(body.text),
 		SenderIsCoach: senderIsCoach,
 	}); err != nil {
 		return sqlcgen.Message{}, fmt.Errorf("update thread: %w", err)
@@ -295,7 +307,8 @@ func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid
 	msg, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
 		ThreadID:      threadID,
 		SenderIsCoach: senderIsCoach,
-		Text:          text,
+		Text:          body.text,
+		PhotoKey:      body.photoKey,
 		RequestID:     requestID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -376,7 +389,7 @@ func (r *Repository) AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID
 	if err != nil {
 		return fmt.Errorf("find thread: %w", err)
 	}
-	_, err = r.appendMessage(ctx, tx, threadID, true, text, pgtype.UUID{})
+	_, err = r.appendMessage(ctx, tx, threadID, true, TextBody(text), pgtype.UUID{})
 	return err
 }
 
@@ -421,8 +434,17 @@ func (r *Repository) addCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUser
 		}
 	}
 
-	if _, err := r.appendMessage(ctx, tx, threadID, false, text, pgtype.UUID{}); err != nil {
+	if _, err := r.appendMessage(ctx, tx, threadID, false, TextBody(text), pgtype.UUID{}); err != nil {
 		return uuid.UUID{}, false, err
 	}
 	return threadID, created, nil
+}
+
+// EraseUser removes the photos a user sent. Part of deleting an account. The
+// messages stay, because the conversation is also the other person's.
+func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
+	if err := r.q.WithTx(tx).RemoveMessagePhotosOfUser(ctx, userID); err != nil {
+		return fmt.Errorf("remove message photos: %w", err)
+	}
+	return nil
 }
