@@ -61,16 +61,17 @@ func (q *Queries) DeleteLearnerNotesOfUser(ctx context.Context, userID uuid.UUID
 }
 
 const getLearner = `-- name: GetLearner :one
-SELECT t.coachee_user_id, COALESCE(n.text, '')::text AS note,
+SELECT t.coachee_user_id, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
        (u.deleted_at IS NOT NULL)::boolean AS account_deleted,
        COUNT(b.id) AS sessions_done, MAX(b.starts_at)::timestamptz AS last_session_at
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 LEFT JOIN learner_notes n ON n.coach_user_id = t.coach_user_id AND n.coachee_user_id = t.coachee_user_id
 LEFT JOIN bookings b ON b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id
     AND b.status = 'CONFIRMED' AND b.ends_at <= now()
 WHERE t.id = $1 AND t.coach_user_id = $2
-GROUP BY t.id, u.id, n.text
+GROUP BY t.id, u.id, n.text, cop.goal
 `
 
 type GetLearnerParams struct {
@@ -81,6 +82,7 @@ type GetLearnerParams struct {
 type GetLearnerRow struct {
 	CoacheeUserID  uuid.UUID          `json:"coachee_user_id"`
 	Note           string             `json:"note"`
+	Goal           string             `json:"goal"`
 	AccountDeleted bool               `json:"account_deleted"`
 	SessionsDone   int64              `json:"sessions_done"`
 	LastSessionAt  pgtype.Timestamptz `json:"last_session_at"`
@@ -93,6 +95,7 @@ func (q *Queries) GetLearner(ctx context.Context, arg GetLearnerParams) (GetLear
 	err := row.Scan(
 		&i.CoacheeUserID,
 		&i.Note,
+		&i.Goal,
 		&i.AccountDeleted,
 		&i.SessionsDone,
 		&i.LastSessionAt,
