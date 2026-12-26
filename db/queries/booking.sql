@@ -57,6 +57,12 @@ UPDATE bookings
 SET status = 'CANCELLED', cancelled_by_coach = sqlc.arg('by_coach')::boolean, updated_at = now()
 WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now();
 
+-- name: MoveBooking :execrows
+-- Changes nothing when the session has started, or was cancelled or moved meanwhile.
+UPDATE bookings
+SET starts_at = sqlc.arg('starts_at'), ends_at = sqlc.arg('ends_at'), reminded_at = NULL, updated_at = now()
+WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now() AND starts_at = sqlc.arg('moved_from');
+
 -- name: GetBooking :one
 SELECT * FROM booking_details WHERE id = $1;
 
@@ -92,11 +98,11 @@ DELETE FROM booking_settings WHERE coach_user_id = $1;
 
 -- name: MarkReminded :many
 -- Sessions that start within the notice and weren't reminded of yet. Whoever
--- booked one shortly before it starts still remembers it.
+-- booked or moved one shortly before it starts still remembers it.
 UPDATE bookings SET reminded_at = now()
 WHERE status = 'CONFIRMED' AND reminded_at IS NULL
   AND starts_at > now() AND starts_at <= now() + sqlc.arg('notice')::interval
-  AND created_at < starts_at - 2 * sqlc.arg('notice')::interval
+  AND updated_at < starts_at - 2 * sqlc.arg('notice')::interval
 RETURNING id;
 
 -- name: MarkReviewAsked :many

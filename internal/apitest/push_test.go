@@ -82,7 +82,7 @@ func TestBothSidesAreRemindedOfASessionOnce(t *testing.T) {
 	move := func(id string, startsIn, bookedAgo time.Duration) {
 		t.Helper()
 		if _, err := a.pool.Exec(t.Context(), `UPDATE bookings SET starts_at = now() + $2::interval,
-			ends_at = now() + $2::interval + interval '10 minutes', created_at = now() - $3::interval WHERE id = $1`,
+			ends_at = now() + $2::interval + interval '10 minutes', updated_at = now() - $3::interval WHERE id = $1`,
 			id, startsIn, bookedAgo); err != nil {
 			t.Fatal(err)
 		}

@@ -223,6 +223,98 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 	a.book(a.newLearner("Meera"), c, slot)
 }
 
+func TestLearnerMovesASession(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	slots := a.slots(c)
+	from, to, taken := slots[0], slots[5], slots[6]
+	b := a.book(learner, c, from)
+	a.book(a.newLearner("Meera"), c, taken)
+	path := "/bookings/" + b.ID + "/move"
+
+	a.wantCode(learner, "POST", path, obj{"startsAtEpochMs": taken}, http.StatusConflict, "SLOT_TAKEN")
+	a.wantCode(learner, "POST", path, obj{"startsAtEpochMs": to + 60_000}, http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"startsAtEpochMs": to}, http.StatusForbidden, nil)
+	a.do(a.newLearner("Odd"), "POST", path, obj{"startsAtEpochMs": to}, http.StatusForbidden, nil)
+
+	for range 2 { // the second is a retry, which must not send a second message
+		var moved booking.Booking
+		a.do(learner, "POST", path, obj{"startsAtEpochMs": to}, http.StatusOK, &moved)
+		if moved.ID != b.ID || moved.StartsAtEpochMs != to || moved.EndsAtEpochMs-to != b.EndsAtEpochMs-from ||
+			moved.Note != b.Note || moved.Price != b.Price || !moved.Upcoming {
+			t.Fatalf("moved = %+v, was %+v", moved, b)
+		}
+	}
+	if texts := a.messages(c, b.ThreadID); len(texts) != 3 || !strings.HasPrefix(texts[2], "Session moved: ") {
+		t.Errorf("messages = %q", texts)
+	}
+	if free := a.slots(c); !slices.Contains(free, from) || slices.Contains(free, to) {
+		t.Errorf("free times = %v, want %d back and %d gone", free, from, to)
+	}
+
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+	a.wantCode(learner, "POST", path, obj{"startsAtEpochMs": from}, http.StatusConflict, "SESSION_CHANGED")
+	a.wantCode(learner, "POST", path, obj{"startsAtEpochMs": to}, http.StatusConflict, "SESSION_CHANGED")
+
+	started := a.book(learner, c, from)
+	a.startInPast(started.ID)
+	a.wantCode(learner, "POST", "/bookings/"+started.ID+"/move", obj{"startsAtEpochMs": to}, http.StatusConflict, "SESSION_CHANGED")
+}
+
+func TestMovedSessionKeepsItsLength(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	from := a.slots(c)[0]
+	b := a.book(learner, c, from)
+	hours := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+	hours["sessionMinutes"] = 30
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+
+	path := "/bookings/" + b.ID
+	var free booking.Slots
+	a.do(learner, "GET", path+"/slots", nil, http.StatusOK, &free)
+	a.do(c, "GET", path+"/slots", nil, http.StatusForbidden, nil)
+	if *free.SessionMinutes != 60 || len(free.StartsAtEpochMs) == 0 || slices.Contains(free.StartsAtEpochMs, from) {
+		t.Fatalf("times to move to = %+v", free)
+	}
+	to := free.StartsAtEpochMs[0]
+	var moved booking.Booking
+	a.do(learner, "POST", path+"/move", obj{"startsAtEpochMs": to}, http.StatusOK, &moved)
+	if moved.StartsAtEpochMs != to || moved.EndsAtEpochMs-to != b.EndsAtEpochMs-from {
+		t.Errorf("moved = %+v, was %+v", moved, b)
+	}
+}
+
+func TestCancelledSessionCantBeMovedToATimeThatIsGoneEither(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	slots := a.slots(c)
+	b := a.book(learner, c, slots[0])
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+	a.wantCode(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": slots[1] + 60_000}, http.StatusConflict, "SESSION_CHANGED")
+}
+
+func TestMovesAtTheSameMomentDontOverlap(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	slots := a.slots(c)
+	const n = 5
+	codes := make([]int, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		learner := a.newLearner("Learner")
+		b := a.book(learner, c, slots[i])
+		wg.Go(func() {
+			codes[i] = a.request(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": slots[n]}).Code
+		})
+	}
+	wg.Wait()
+	slices.Sort(codes)
+	if !slices.Equal(codes, append([]int{200}, slices.Repeat([]int{409}, n-1)...)) {
+		t.Fatalf("status codes = %v, want one 200", codes)
+	}
+}
+
 func TestOneTimeGoesToOneLearner(t *testing.T) {
 	a := newAPI(t)
 	c := a.newBookableCoach()

@@ -40,7 +40,9 @@ var (
 	// errTooMany stops one person from filling a coach's whole calendar.
 	errTooMany = apierror.New(http.StatusConflict, "TOO_MANY_SESSIONS",
 		fmt.Sprintf("you already have %d sessions booked with this coach", maxUpcomingPerCoach))
-	errStarted = apierror.New(http.StatusConflict, "SESSION_STARTED", "this session has started and can't be cancelled")
+	errStarted    = apierror.New(http.StatusConflict, "SESSION_STARTED", "this session has started and can't be cancelled")
+	errCannotMove = apierror.New(http.StatusConflict, "SESSION_CHANGED",
+		"this session has started, or was cancelled or moved meanwhile")
 )
 
 const maxUpcomingPerCoach = 5
@@ -164,8 +166,10 @@ type schedule struct {
 }
 
 // getSchedule returns nil when the coach can't be booked: no hours, or a
-// profile without the price and place a booking records.
-func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID) (*schedule, error) {
+// profile without the price and place a booking records. For a session that is
+// being moved, moving is its time now: it keeps that length and doesn't block
+// the times around it.
+func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID, moving *interval) (*schedule, error) {
 	coach, err := r.q.GetBookableCoach(ctx, coachID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return nil, apierror.NotFound("coach not found")
@@ -192,25 +196,44 @@ func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID) (*sched
 	if err != nil {
 		return nil, fmt.Errorf("list taken times: %w", err)
 	}
-	taken := make([]interval, len(rows))
-	for i, row := range rows {
-		taken[i] = interval{row.StartsAt.Time, row.EndsAt.Time}
+	length := time.Duration(*hours.SessionMinutes) * time.Minute
+	if moving != nil {
+		length = moving.end.Sub(moving.start)
+	}
+	taken := make([]interval, 0, len(rows))
+	for _, row := range rows {
+		if moving == nil || !row.StartsAt.Time.Equal(moving.start) {
+			taken = append(taken, interval{row.StartsAt.Time, row.EndsAt.Time})
+		}
 	}
 	windows := make([]window, len(hours.Windows))
 	for i, w := range hours.Windows {
 		windows[i] = window{weekdays[w.Day], w.StartMinute, w.EndMinute}
 	}
-	length := time.Duration(*hours.SessionMinutes) * time.Minute
+	slots := freeSlots(now, loc, length, windows, hours.DaysOff, taken)
+	if moving != nil {
+		slots = slices.DeleteFunc(slots, moving.start.Equal)
+	}
 	return &schedule{
-		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession,
-		slots: freeSlots(now, loc, length, windows, hours.DaysOff, taken),
+		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession, slots: slots,
 	}, nil
 }
 
 // FreeSlots lists the times a coach can be booked at.
 func (r *Repository) FreeSlots(ctx context.Context, coachID uuid.UUID) (Slots, error) {
+	return r.freeSlots(ctx, coachID, nil)
+}
+
+// SlotsToMove lists the other times a session can have.
+func (r *Repository) SlotsToMove(ctx context.Context, b sqlcgen.BookingDetail) (Slots, error) {
+	return r.freeSlots(ctx, b.CoachUserID, timeOf(b))
+}
+
+func timeOf(b sqlcgen.BookingDetail) *interval { return &interval{b.StartsAt.Time, b.EndsAt.Time} }
+
+func (r *Repository) freeSlots(ctx context.Context, coachID uuid.UUID, moving *interval) (Slots, error) {
 	out := Slots{StartsAtEpochMs: []int64{}}
-	s, err := r.getSchedule(ctx, coachID)
+	s, err := r.getSchedule(ctx, coachID, moving)
 	if err != nil || s == nil {
 		return out, err
 	}
@@ -236,7 +259,7 @@ type request struct {
 // The coach doesn't have to accept it, but can cancel it. Repeating a requestID returns
 // the booking it already made, with created false.
 func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.BookingDetail, created bool, err error) {
-	s, err := r.getSchedule(ctx, req.coachID)
+	s, err := r.getSchedule(ctx, req.coachID, nil)
 	if err != nil {
 		return sqlcgen.BookingDetail{}, false, err
 	}
@@ -289,8 +312,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 			StartsAt: timestamp(req.startsAt), EndsAt: timestamp(req.startsAt.Add(s.length)),
 			DeliveryMode: mode, Price: s.price, Note: req.note, RequestID: optionalUUID(req.requestID),
 		})
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.ConstraintName == "bookings_no_overlap" {
+		if isOverlap(err) {
 			return errSlotTaken
 		}
 		if err != nil {
@@ -309,6 +331,11 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 	}
 	b, err = r.Get(ctx, id)
 	return b, created, err
+}
+
+func isOverlap(err error) bool {
+	var pgErr *pgconn.PgError
+	return errors.As(err, &pgErr) && pgErr.ConstraintName == "bookings_no_overlap"
 }
 
 // errAlreadyBooked rolls back a repeated request.
@@ -377,6 +404,64 @@ func (r *Repository) List(ctx context.Context, userID uuid.UUID, asCoach, upcomi
 		return nil, 0, fmt.Errorf("list bookings: %w", err)
 	}
 	return rows, total, nil
+}
+
+// Move gives a session another free time of the coach and tells them in the
+// chat. What was agreed stays: the length, the price, the place and the note. Moving it to
+// the time it has does nothing, so a request can be repeated.
+func (r *Repository) Move(ctx context.Context, b sqlcgen.BookingDetail, startsAt time.Time) (sqlcgen.BookingDetail, error) {
+	isThere := func(b sqlcgen.BookingDetail) bool { return b.Status != cancelled && b.StartsAt.Time.Equal(startsAt) }
+	if isThere(b) {
+		return b, nil
+	}
+	if b.Status == cancelled || !b.StartsAt.Time.After(time.Now()) {
+		return sqlcgen.BookingDetail{}, errCannotMove
+	}
+	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b))
+	if err != nil {
+		return sqlcgen.BookingDetail{}, err
+	}
+	if s == nil || !slices.ContainsFunc(s.slots, startsAt.Equal) {
+		err = errSlotTaken
+	} else {
+		err = r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error { return r.move(ctx, tx, q, b, startsAt, s) })
+	}
+	if err != nil && !errors.Is(err, errSlotTaken) && !errors.Is(err, errCannotMove) {
+		return sqlcgen.BookingDetail{}, err
+	}
+	after, getErr := r.Get(ctx, b.ID)
+	if getErr != nil {
+		return sqlcgen.BookingDetail{}, getErr
+	}
+	// An earlier attempt whose answer got lost may be what took the time.
+	if err != nil && !isThere(after) {
+		return sqlcgen.BookingDetail{}, err
+	}
+	return after, nil
+}
+
+// move locks in the same order as Create.
+func (r *Repository) move(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, b sqlcgen.BookingDetail, startsAt time.Time, s *schedule) error {
+	text := "Session moved: " + sessionTime(startsAt, s.loc) + "\nIt was " + sessionTime(b.StartsAt.Time, s.loc)
+	if err := r.inbox.AddCoacheeMessage(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
+		return fmt.Errorf("tell the coach: %w", err)
+	}
+	if err := q.LockBookingCalendar(ctx, b.CoachUserID); err != nil {
+		return fmt.Errorf("lock calendar: %w", err)
+	}
+	changed, err := q.MoveBooking(ctx, sqlcgen.MoveBookingParams{
+		ID: b.ID, StartsAt: timestamp(startsAt), EndsAt: timestamp(startsAt.Add(s.length)), MovedFrom: b.StartsAt,
+	})
+	if isOverlap(err) {
+		return errSlotTaken
+	}
+	if err != nil {
+		return fmt.Errorf("move booking: %w", err)
+	}
+	if changed == 0 {
+		return errCannotMove
+	}
+	return nil
 }
 
 // Cancel calls off a booking that hasn't started and tells the other side, with

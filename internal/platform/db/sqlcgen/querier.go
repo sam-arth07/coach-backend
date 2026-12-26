@@ -200,7 +200,7 @@ type Querier interface {
 	// Run it before anything that locks the conversation.
 	LockUsersForMessage(ctx context.Context, arg LockUsersForMessageParams) ([]bool, error)
 	// Sessions that start within the notice and weren't reminded of yet. Whoever
-	// booked one shortly before it starts still remembers it.
+	// booked or moved one shortly before it starts still remembers it.
 	MarkReminded(ctx context.Context, notice pgtype.Interval) ([]uuid.UUID, error)
 	// Sessions that ended a short while ago. A learner is asked about each coach
 	// once, and not at all if they rated them already.
@@ -215,6 +215,8 @@ type Querier interface {
 	// Open chats call this every few seconds, so it writes only on a change.
 	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
+	// Changes nothing when the session has started, or was cancelled or moved meanwhile.
+	MoveBooking(ctx context.Context, arg MoveBookingParams) (int64, error)
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)

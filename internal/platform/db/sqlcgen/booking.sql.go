@@ -525,12 +525,12 @@ const markReminded = `-- name: MarkReminded :many
 UPDATE bookings SET reminded_at = now()
 WHERE status = 'CONFIRMED' AND reminded_at IS NULL
   AND starts_at > now() AND starts_at <= now() + $1::interval
-  AND created_at < starts_at - 2 * $1::interval
+  AND updated_at < starts_at - 2 * $1::interval
 RETURNING id
 `
 
 // Sessions that start within the notice and weren't reminded of yet. Whoever
-// booked one shortly before it starts still remembers it.
+// booked or moved one shortly before it starts still remembers it.
 func (q *Queries) MarkReminded(ctx context.Context, notice pgtype.Interval) ([]uuid.UUID, error) {
 	rows, err := q.db.Query(ctx, markReminded, notice)
 	if err != nil {
@@ -585,6 +585,33 @@ func (q *Queries) MarkReviewAsked(ctx context.Context, within pgtype.Interval) (
 		return nil, err
 	}
 	return items, nil
+}
+
+const moveBooking = `-- name: MoveBooking :execrows
+UPDATE bookings
+SET starts_at = $1, ends_at = $2, reminded_at = NULL, updated_at = now()
+WHERE id = $3 AND status = 'CONFIRMED' AND starts_at > now() AND starts_at = $4
+`
+
+type MoveBookingParams struct {
+	StartsAt  pgtype.Timestamptz `json:"starts_at"`
+	EndsAt    pgtype.Timestamptz `json:"ends_at"`
+	ID        uuid.UUID          `json:"id"`
+	MovedFrom pgtype.Timestamptz `json:"moved_from"`
+}
+
+// Changes nothing when the session has started, or was cancelled or moved meanwhile.
+func (q *Queries) MoveBooking(ctx context.Context, arg MoveBookingParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveBooking,
+		arg.StartsAt,
+		arg.EndsAt,
+		arg.ID,
+		arg.MovedFrom,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec
