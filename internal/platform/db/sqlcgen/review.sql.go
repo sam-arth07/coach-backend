@@ -176,14 +176,16 @@ func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoach
 
 const setReviewReply = `-- name: SetReviewReply :one
 WITH own AS (
-    SELECT o.id, (o.rating = $1 AND o.comment = $2)::bool AS unchanged
+    SELECT o.id, (o.rating = $1 AND o.comment = $2)::bool AS unchanged,
+           o.reply IS NOT NULL AS had_reply, o.coachee_user_id, cp.name AS coach_name
     FROM reviews o
+    JOIN coach_profiles cp ON cp.user_id = o.coach_user_id
     WHERE o.id = $3 AND o.coach_user_id = $4
-    FOR UPDATE
+    FOR UPDATE OF o
 ), saved AS (
     UPDATE reviews r SET reply = $5 FROM own WHERE r.id = own.id AND own.unchanged
 )
-SELECT own.unchanged FROM own
+SELECT own.unchanged, own.had_reply::bool AS had_reply, own.coachee_user_id, own.coach_name FROM own
 `
 
 type SetReviewReplyParams struct {
@@ -194,8 +196,15 @@ type SetReviewReplyParams struct {
 	Reply       *string   `json:"reply"`
 }
 
-// Saves nothing, and returns false, if the review no longer says what the coach read.
-func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (bool, error) {
+type SetReviewReplyRow struct {
+	Unchanged     bool        `json:"unchanged"`
+	HadReply      bool        `json:"had_reply"`
+	CoacheeUserID pgtype.UUID `json:"coachee_user_id"`
+	CoachName     string      `json:"coach_name"`
+}
+
+// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
+func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error) {
 	row := q.db.QueryRow(ctx, setReviewReply,
 		arg.Rating,
 		arg.Comment,
@@ -203,9 +212,14 @@ func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) 
 		arg.CoachUserID,
 		arg.Reply,
 	)
-	var unchanged bool
-	err := row.Scan(&unchanged)
-	return unchanged, err
+	var i SetReviewReplyRow
+	err := row.Scan(
+		&i.Unchanged,
+		&i.HadReply,
+		&i.CoacheeUserID,
+		&i.CoachName,
+	)
+	return i, err
 }
 
 const upsertReview = `-- name: UpsertReview :one

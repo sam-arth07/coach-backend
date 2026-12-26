@@ -162,3 +162,46 @@ func TestLearnerIsAskedToRateACoachOnce(t *testing.T) {
 		t.Errorf("asked again after the next session: %+v", sent)
 	}
 }
+
+func TestReviewsAndAnswersNotifyTheOtherSide(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	a.do(learner, "POST", "/interests", interestBody(c, "hi"), http.StatusCreated, nil)
+	a.sentPushes()
+	a.registerDevice(c, "coach-phone")
+	a.registerDevice(learner, "learner-phone")
+	reviews := "/coaches/" + c.id.String() + "/reviews"
+	expect := func(want ...string) {
+		t.Helper()
+		var got []string
+		for _, p := range a.sentPushes() {
+			got = append(got, strings.Join([]string{p.device, p.Data["type"], p.Data["role"], p.Title, p.Body}, "|"))
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("sent %q, want %q", got, want)
+		}
+	}
+
+	a.do(learner, "POST", reviews, obj{"rating": 5}, http.StatusCreated, nil)
+	expect("coach-phone|review|COACH|Ravi rated you 5 out of 5|Read and answer it")
+	a.do(learner, "POST", reviews, obj{"rating": 5}, http.StatusOK, nil)
+	expect()
+	a.do(learner, "POST", reviews, obj{"rating": 4, "comment": "Patient"}, http.StatusOK, nil)
+	expect("coach-phone|review|COACH|Ravi rated you 4 out of 5|Patient")
+
+	// More than Firebase takes, so it is cut short.
+	a.do(learner, "POST", reviews, obj{"rating": 4, "comment": strings.Repeat("é", 5000)}, http.StatusOK, nil)
+	expect("coach-phone|review|COACH|Ravi rated you 4 out of 5|" + strings.Repeat("é", 499) + "…")
+	a.do(learner, "POST", reviews, obj{"rating": 4, "comment": "Patient"}, http.StatusOK, nil)
+	a.sentPushes()
+
+	path := "/me/reviews/" + a.reviews(c)[0].ID + "/reply"
+	answer := obj{"rating": 4, "comment": "Patient", "reply": "Thanks"}
+	a.do(c, "PUT", path, answer, http.StatusNoContent, nil)
+	expect("learner-phone|reviewAnswer|COACHEE|Asha answered your review|Thanks")
+	answer["reply"] = "Thanks!"
+	a.do(c, "PUT", path, answer, http.StatusNoContent, nil)
+	answer["reply"] = ""
+	a.do(c, "PUT", path, answer, http.StatusNoContent, nil)
+	expect()
+}

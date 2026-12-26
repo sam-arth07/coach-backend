@@ -22,11 +22,22 @@ import (
 )
 
 type Repository struct {
-	q *sqlcgen.Queries
+	pool     *pgxpool.Pool
+	q        *sqlcgen.Queries
+	notifier Notifier
 }
 
-func NewRepository(pool *pgxpool.Pool) *Repository {
-	return &Repository{q: sqlcgen.New(pool)}
+func NewRepository(pool *pgxpool.Pool, notifier Notifier) *Repository {
+	return &Repository{pool: pool, q: sqlcgen.New(pool), notifier: notifier}
+}
+
+// Notifier tells people about reviews, inside the transaction that saves them.
+// Implemented by internal/notification.
+type Notifier interface {
+	// ReviewReceived tells the coach about a new or a changed review.
+	ReviewReceived(ctx context.Context, tx pgx.Tx, review sqlcgen.UpsertReviewRow) error
+	// ReviewAnswered tells the learner what the coach answered.
+	ReviewAnswered(ctx context.Context, tx pgx.Tx, learnerID, coachID uuid.UUID, coachName, reply string) error
 }
 
 // CoachExists reports whether coachUserID references a real coach_profiles
@@ -53,9 +64,26 @@ func (r *Repository) HasContacted(ctx context.Context, coachUserID, coacheeUserI
 }
 
 // SaveReview creates the coachee's review of a coach, or edits it if they
-// already left one.
+// already left one. The coach hears about it, unless it says the same as before.
 func (r *Repository) SaveReview(ctx context.Context, arg sqlcgen.UpsertReviewParams) (sqlcgen.UpsertReviewRow, error) {
-	row, err := r.q.UpsertReview(ctx, arg)
+	var row sqlcgen.UpsertReviewRow
+	err := pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		q := r.q.WithTx(tx)
+		before, err := q.GetReviewByCoachee(ctx, sqlcgen.GetReviewByCoacheeParams{
+			CoachUserID: arg.CoachUserID, CoacheeUserID: arg.CoacheeUserID,
+		})
+		if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+			return err
+		}
+		changed := err == nil && (before.Rating != arg.Rating || before.Comment != arg.Comment)
+		if row, err = q.UpsertReview(ctx, arg); err != nil {
+			return err
+		}
+		if !row.Created && !changed {
+			return nil
+		}
+		return r.notifier.ReviewReceived(ctx, tx, row)
+	})
 	if err != nil {
 		return sqlcgen.UpsertReviewRow{}, fmt.Errorf("save review: %w", err)
 	}
@@ -105,17 +133,22 @@ var (
 
 // SetReply saves the coach's answer to a review they received, replacing an
 // earlier one, as long as the review still has the rating and comment in arg.
+// The learner hears about the first answer, but not about each correction to it.
 func (r *Repository) SetReply(ctx context.Context, arg sqlcgen.SetReviewReplyParams) error {
-	unchanged, err := r.q.SetReviewReply(ctx, arg)
-	switch {
-	case errors.Is(err, pgx.ErrNoRows):
-		return errReviewNotFound
-	case err != nil:
-		return fmt.Errorf("save reply: %w", err)
-	case !unchanged:
-		return errReviewChanged
-	}
-	return nil
+	return pgx.BeginFunc(ctx, r.pool, func(tx pgx.Tx) error {
+		saved, err := r.q.WithTx(tx).SetReviewReply(ctx, arg)
+		switch {
+		case errors.Is(err, pgx.ErrNoRows):
+			return errReviewNotFound
+		case err != nil:
+			return fmt.Errorf("save reply: %w", err)
+		case !saved.Unchanged:
+			return errReviewChanged
+		case arg.Reply == nil || saved.HadReply || !saved.CoacheeUserID.Valid:
+			return nil
+		}
+		return r.notifier.ReviewAnswered(ctx, tx, saved.CoacheeUserID.Bytes, arg.CoachUserID, saved.CoachName, *arg.Reply)
+	})
 }
 
 // EraseUser removes the reviews a coach received, and the name from those a

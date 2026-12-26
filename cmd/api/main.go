@@ -99,7 +99,7 @@ func run() error {
 
 	coacheeRepo := coachee.NewRepository(pool)
 	interestRepo := interest.NewRepository(pool, messagingRepo)
-	reviewRepo := review.NewRepository(pool)
+	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
 	// A package that stores anything about a person belongs in this list.

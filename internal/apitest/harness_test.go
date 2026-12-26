@@ -151,7 +151,7 @@ func newAPI(t *testing.T) *api {
 	coachRepo := coach.NewRepository(pool, photoRefs)
 	coacheeRepo := coachee.NewRepository(pool)
 	interestRepo := interest.NewRepository(pool, messagingRepo)
-	reviewRepo := review.NewRepository(pool)
+	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
 	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
