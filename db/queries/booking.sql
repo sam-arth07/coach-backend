@@ -5,10 +5,12 @@ SELECT * FROM booking_settings WHERE coach_user_id = $1;
 SELECT * FROM booking_hours WHERE coach_user_id = $1 ORDER BY day_of_week, start_minute;
 
 -- name: UpsertBookingSettings :exec
-INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes)
-VALUES ($1, $2, $3)
+-- Without a meeting_link the one there is stays.
+INSERT INTO booking_settings (coach_user_id, time_zone, session_minutes, meeting_link)
+VALUES (sqlc.arg('coach_user_id'), sqlc.arg('time_zone'), sqlc.arg('session_minutes'), COALESCE(sqlc.narg('meeting_link')::text, ''))
 ON CONFLICT (coach_user_id) DO UPDATE
-SET time_zone = EXCLUDED.time_zone, session_minutes = EXCLUDED.session_minutes, updated_at = now();
+SET time_zone = EXCLUDED.time_zone, session_minutes = EXCLUDED.session_minutes,
+    meeting_link = COALESCE(sqlc.narg('meeting_link')::text, booking_settings.meeting_link), updated_at = now();
 
 -- name: DeleteBookingHours :exec
 DELETE FROM booking_hours WHERE coach_user_id = $1;

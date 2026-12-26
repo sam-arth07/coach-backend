@@ -63,6 +63,7 @@ type BookingDetail struct {
 	CoacheePhotoRef  *string            `json:"coachee_photo_ref"`
 	ThreadID         uuid.UUID          `json:"thread_id"`
 	AccountDeleted   bool               `json:"account_deleted"`
+	MeetingLink      string             `json:"meeting_link"`
 }
 
 type BookingHour struct {
@@ -77,6 +78,7 @@ type BookingSetting struct {
 	TimeZone       string             `json:"time_zone"`
 	SessionMinutes int32              `json:"session_minutes"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
+	MeetingLink    string             `json:"meeting_link"`
 }
 
 type Category struct {
