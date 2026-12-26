@@ -67,6 +67,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   `internal/notification` decides what is sent. Messaging's `appendMessage` notifies the other side in the same
   transaction, so interests, bookings and cancellations are covered too. To notify about something that isn't a
   message, call `push.Service.Enqueue` with the transaction. It has its own SQL instead of sqlc, so it can be moved.
+- `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
+  (`coachapp://coach/{id}`) and a preview for chat apps. Released apps share this address, so it can't change.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
 

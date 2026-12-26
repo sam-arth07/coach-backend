@@ -8,7 +8,6 @@ import (
 	"strconv"
 
 	"github.com/go-chi/chi/v5"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"coach-backend/internal/auth"
@@ -54,6 +53,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/coaches/ranked", h.listRankedCoaches)
 	r.Get("/coaches/search", h.searchCoaches)
 	r.Get("/coaches/{id}", h.getCoachByID)
+	r.Get("/c/{id}", h.getCoachPage)
 
 	r.Group(func(pr chi.Router) {
 		pr.Use(h.authRepo.Middleware())
@@ -137,14 +137,7 @@ func (h *Handler) listRankedCoaches(w http.ResponseWriter, r *http.Request) {
 }
 
 func (h *Handler) getCoachByID(w http.ResponseWriter, r *http.Request) {
-	idParam := chi.URLParam(r, "id")
-	id, err := uuid.Parse(idParam)
-	if err != nil {
-		apierror.Write(w, r, apierror.NotFound("coach not found"))
-		return
-	}
-
-	coach, err := h.repo.GetCoachByID(r.Context(), id)
+	coach, err := h.findCoach(r)
 	if errors.Is(err, pgx.ErrNoRows) {
 		apierror.Write(w, r, apierror.NotFound("coach not found"))
 		return
