@@ -563,13 +563,15 @@ func intPtrToInt32Ptr(p *int) *int32 {
 	return &v
 }
 
-// EraseUser empties the coach profile, which also takes it out of every list.
+// EraseUser empties the coach profile, which also takes it out of every list,
+// and forgets which coaches the person saved.
 // Part of deleting an account.
 func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	q := r.q.WithTx(tx)
 	for _, erase := range []func(context.Context, uuid.UUID) error{
 		q.EraseCoachProfile, q.DeleteCoachCategories, q.DeleteCoachMedia,
 		q.DeleteCertifications, q.DeleteSessionPackages, q.DeleteSessionDays,
+		q.DeleteSavedCoachesOf,
 	} {
 		if err := erase(ctx, userID); err != nil {
 			return fmt.Errorf("erase coach profile: %w", err)

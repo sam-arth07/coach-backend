@@ -59,6 +59,9 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		pr.Use(h.authRepo.Middleware())
 		pr.Get("/me/coach-profile", h.getMyCoachProfile)
 		pr.Put("/me/coach-profile", h.updateMyCoachProfile)
+		pr.Get("/me/saved-coaches", h.listSavedCoaches)
+		pr.Put("/me/saved-coaches/{id}", h.saveCoach)
+		pr.Delete("/me/saved-coaches/{id}", h.unsaveCoach)
 	})
 }
 
