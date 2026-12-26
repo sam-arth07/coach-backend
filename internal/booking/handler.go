@@ -148,7 +148,8 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, status, toBooking(b, h.refs), err)
 }
 
-// list handles GET /me/bookings?as=coach|coachee&when=upcoming|past.
+// list handles GET /me/bookings?as=coach|coachee&when=upcoming|past|unpaid. Only
+// a coach has a list of unpaid ones.
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 	query := r.URL.Query()
 	role := map[string]string{"coach": "COACH", "coachee": "COACHEE"}[query.Get("as")]
@@ -157,8 +158,8 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	when := query.Get("when")
-	if when != "upcoming" && when != "past" {
-		apierror.Write(w, r, apierror.Validation("when must be 'upcoming' or 'past'"))
+	if when != "upcoming" && when != "past" && (when != "unpaid" || role != "COACH") {
+		apierror.Write(w, r, apierror.Validation("when must be 'upcoming' or 'past', or 'unpaid' as the coach"))
 		return
 	}
 	u, ok := caller(w, r, role)
@@ -166,7 +167,14 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	limit, offset := pagination(r)
-	rows, total, err := h.repo.List(r.Context(), u.ID, role == "COACH", when == "upcoming", limit, offset)
+	var rows []sqlcgen.BookingDetail
+	var total int64
+	var err error
+	if when == "unpaid" {
+		rows, total, err = h.repo.ListUnpaid(r.Context(), u.ID, limit, offset)
+	} else {
+		rows, total, err = h.repo.List(r.Context(), u.ID, role == "COACH", when == "upcoming", limit, offset)
+	}
 	items := make([]Booking, len(rows))
 	for i, row := range rows {
 		items[i] = toBooking(row, h.refs)
@@ -200,6 +208,36 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	}
 	after, err := h.repo.Cancel(r.Context(), b, isCoach, reason)
 	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}
+
+// putPaid handles PUT /bookings/{id}/paid with {"paid": true|false}.
+func (h *Handler) putPaid(w http.ResponseWriter, r *http.Request) {
+	b, isCoach, ok := h.participantBooking(w, r)
+	if !ok {
+		return
+	}
+	if !isCoach {
+		apierror.Write(w, r, apierror.Forbidden("only the coach can say whether a session was paid"))
+		return
+	}
+	var body struct {
+		Paid *bool `json:"paid"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Paid == nil {
+		apierror.Write(w, r, apierror.Validation("paid must be true or false"))
+		return
+	}
+	after, err := h.repo.SetPaid(r.Context(), b.ID, *body.Paid)
+	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}
+
+func (h *Handler) getEarnings(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACH")
+	if !ok {
+		return
+	}
+	earnings, err := h.repo.Earnings(r.Context(), u.ID)
+	respond(w, r, http.StatusOK, earnings, err)
 }
 
 // getSlotsToMove handles GET /bookings/{id}/slots.

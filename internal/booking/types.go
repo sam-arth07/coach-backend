@@ -83,6 +83,17 @@ type Booking struct {
 	// MeetingLink is where to join an upcoming online session, "" if the coach
 	// hasn't given one and for every other session.
 	MeetingLink string `json:"meetingLink"`
+	// Paid is what the coach noted. Both sides see it.
+	Paid bool `json:"paid"`
+}
+
+// Earnings adds up the sessions of a coach that took place.
+type Earnings struct {
+	UnpaidSessions int64 `json:"unpaidSessions"`
+	UnpaidAmount   int64 `json:"unpaidAmount"`
+	// The month is the current one, in the time zone of the coach's hours.
+	MonthSessions int64 `json:"monthSessions"`
+	MonthAmount   int64 `json:"monthAmount"`
 }
 
 func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
@@ -97,7 +108,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
 		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
-		MeetingLink: b.MeetingLink,
+		MeetingLink: b.MeetingLink, Paid: b.Paid,
 	}
 }
 
@@ -148,6 +159,9 @@ func validateHours(h *Hours) error {
 		if prev, w := h.Windows[i-1], h.Windows[i]; prev.Day == w.Day && w.StartMinute < prev.EndMinute {
 			return apierror.Validation("windows on the same day must not overlap")
 		}
+	}
+	if h.MeetingLink != nil {
+		*h.MeetingLink = strings.TrimSpace(*h.MeetingLink)
 	}
 	if err := validateMeetingLink(h); err != nil {
 		return err

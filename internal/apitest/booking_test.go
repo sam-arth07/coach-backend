@@ -572,7 +572,7 @@ func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
 		hours["meetingLink"] = bad
 		a.do(c, "PUT", "/me/booking-hours", hours, http.StatusUnprocessableEntity, nil)
 	}
-	hours["meetingLink"] = link
+	hours["meetingLink"] = " " + link + "\n"
 	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
 
 	get := func(u *user, id string) (b booking.Booking) {
@@ -607,4 +607,63 @@ func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
 	if saved.MeetingLink == nil || *saved.MeetingLink != "" {
 		t.Errorf("link after removing it = %v", saved.MeetingLink)
 	}
+}
+
+func TestCoachNotesWhatWasPaid(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	free := a.slots(c)
+	longAgo, justNow, ahead, off := a.book(learner, c, free[0]), a.book(learner, c, free[1]), a.book(learner, c, free[2]), a.book(learner, c, free[3])
+	a.do(learner, "POST", "/bookings/"+off.ID+"/cancel", nil, http.StatusOK, nil)
+	tookPlace := func(id, ago string) {
+		if _, err := a.pool.Exec(context.Background(),
+			`UPDATE bookings SET starts_at = now() - $2::interval - interval '1 second', ends_at = now() - $2::interval WHERE id = $1`, id, ago); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tookPlace(longAgo.ID, "40 days")
+	tookPlace(justNow.ID, "1 millisecond")
+
+	earnings := func() (e booking.Earnings) {
+		a.do(c, "GET", "/me/earnings", nil, http.StatusOK, &e)
+		return e
+	}
+	if got, want := earnings(), (booking.Earnings{UnpaidSessions: 2, UnpaidAmount: 1600, MonthSessions: 1, MonthAmount: 800}); got != want {
+		t.Fatalf("earnings = %+v, want %+v", got, want)
+	}
+	if got := a.bookings(c, "coach", "unpaid"); len(got) != 2 || got[0].ID != justNow.ID || got[1].ID != longAgo.ID {
+		t.Fatalf("unpaid = %+v", got)
+	}
+
+	paid := func(id string, isPaid bool) (b booking.Booking) {
+		a.do(c, "PUT", "/bookings/"+id+"/paid", obj{"paid": isPaid}, http.StatusOK, &b)
+		return b
+	}
+	paid(longAgo.ID, true)
+	if b := paid(longAgo.ID, true); !b.Paid {
+		t.Error("session isn't paid after noting it twice")
+	}
+	paid(ahead.ID, true) // in advance
+	if got, want := earnings(), (booking.Earnings{UnpaidSessions: 1, UnpaidAmount: 800, MonthSessions: 1, MonthAmount: 800}); got != want {
+		t.Errorf("earnings = %+v, want %+v", got, want)
+	}
+	var seen booking.Booking
+	if a.do(learner, "GET", "/bookings/"+longAgo.ID, nil, http.StatusOK, &seen); !seen.Paid {
+		t.Error("the learner doesn't see that it is paid")
+	}
+	if b := paid(longAgo.ID, false); b.Paid || earnings().UnpaidSessions != 2 {
+		t.Error("the note can't be taken back")
+	}
+
+	// Paid in advance, then cancelled and paid back.
+	a.do(learner, "POST", "/bookings/"+ahead.ID+"/cancel", nil, http.StatusOK, nil)
+	if b := paid(ahead.ID, false); b.Paid {
+		t.Error("the note stays after the money was returned")
+	}
+
+	a.wantCode(c, "PUT", "/bookings/"+off.ID+"/paid", obj{"paid": true}, http.StatusConflict, "SESSION_CANCELLED")
+	a.do(c, "PUT", "/bookings/"+ahead.ID+"/paid", obj{}, http.StatusUnprocessableEntity, nil)
+	a.do(learner, "PUT", "/bookings/"+ahead.ID+"/paid", obj{"paid": true}, http.StatusForbidden, nil)
+	a.do(learner, "GET", "/me/earnings", nil, http.StatusForbidden, nil)
+	a.do(learner, "GET", "/me/bookings?as=coachee&when=unpaid", nil, http.StatusUnprocessableEntity, nil)
 }

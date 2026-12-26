@@ -151,7 +151,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -177,6 +177,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.ThreadID,
 		&i.AccountDeleted,
 		&i.MeetingLink,
+		&i.Paid,
 	)
 	return i, err
 }
@@ -210,6 +211,39 @@ func (q *Queries) GetBookingSettings(ctx context.Context, coachUserID uuid.UUID)
 		&i.SessionMinutes,
 		&i.UpdatedAt,
 		&i.MeetingLink,
+	)
+	return i, err
+}
+
+const getEarnings = `-- name: GetEarnings :one
+SELECT count(*) FILTER (WHERE NOT b.paid) AS unpaid_sessions,
+       COALESCE(sum(b.price) FILTER (WHERE NOT b.paid), 0)::bigint AS unpaid_amount,
+       count(*) FILTER (WHERE b.starts_at >= m.start) AS month_sessions,
+       COALESCE(sum(b.price) FILTER (WHERE b.starts_at >= m.start), 0)::bigint AS month_amount
+FROM booking_details b
+CROSS JOIN (
+    SELECT date_trunc('month', now(), COALESCE((SELECT s.time_zone FROM booking_settings s WHERE s.coach_user_id = $1), 'UTC')) AS start
+) m
+WHERE b.coach_user_id = $1 AND b.status = 'CONFIRMED' AND NOT b.upcoming
+`
+
+type GetEarningsRow struct {
+	UnpaidSessions int64 `json:"unpaid_sessions"`
+	UnpaidAmount   int64 `json:"unpaid_amount"`
+	MonthSessions  int64 `json:"month_sessions"`
+	MonthAmount    int64 `json:"month_amount"`
+}
+
+// What a coach's sessions that took place come to: the unpaid ones, and all of
+// those since the month began in their own time zone.
+func (q *Queries) GetEarnings(ctx context.Context, coachUserID uuid.UUID) (GetEarningsRow, error) {
+	row := q.db.QueryRow(ctx, getEarnings, coachUserID)
+	var i GetEarningsRow
+	err := row.Scan(
+		&i.UnpaidSessions,
+		&i.UnpaidAmount,
+		&i.MonthSessions,
+		&i.MonthAmount,
 	)
 	return i, err
 }
@@ -444,7 +478,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -492,6 +526,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.ThreadID,
 			&i.AccountDeleted,
 			&i.MeetingLink,
+			&i.Paid,
 		); err != nil {
 			return nil, err
 		}
@@ -504,7 +539,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -551,6 +586,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.ThreadID,
 			&i.AccountDeleted,
 			&i.MeetingLink,
+			&i.Paid,
 		); err != nil {
 			return nil, err
 		}
@@ -563,7 +599,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 }
 
 const listCancellableBookings = `-- name: ListCancellableBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
 WHERE (coach_user_id = $1 OR coachee_user_id = $1)
   AND status = 'CONFIRMED' AND starts_at > now()
 ORDER BY thread_id, starts_at
@@ -600,6 +636,7 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			&i.ThreadID,
 			&i.AccountDeleted,
 			&i.MeetingLink,
+			&i.Paid,
 		); err != nil {
 			return nil, err
 		}
@@ -695,6 +732,61 @@ func (q *Queries) ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) 
 	for rows.Next() {
 		var i ListTakenTimesRow
 		if err := rows.Scan(&i.StartsAt, &i.EndsAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listUnpaidBookings = `-- name: ListUnpaidBookings :many
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
+WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND NOT upcoming AND NOT paid
+ORDER BY starts_at DESC, id
+LIMIT $3 OFFSET $2
+`
+
+type ListUnpaidBookingsParams struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	OffsetCount int32     `json:"offset_count"`
+	LimitCount  int32     `json:"limit_count"`
+}
+
+// A coach's sessions that took place and weren't noted as paid, latest first.
+func (q *Queries) ListUnpaidBookings(ctx context.Context, arg ListUnpaidBookingsParams) ([]BookingDetail, error) {
+	rows, err := q.db.Query(ctx, listUnpaidBookings, arg.CoachUserID, arg.OffsetCount, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []BookingDetail
+	for rows.Next() {
+		var i BookingDetail
+		if err := rows.Scan(
+			&i.ID,
+			&i.CoachUserID,
+			&i.CoacheeUserID,
+			&i.StartsAt,
+			&i.EndsAt,
+			&i.DeliveryMode,
+			&i.Price,
+			&i.Note,
+			&i.Status,
+			&i.CancelledByCoach,
+			&i.Upcoming,
+			&i.CoachName,
+			&i.CoachPhotoRef,
+			&i.CoachLocation,
+			&i.CoacheeName,
+			&i.CoacheePhotoRef,
+			&i.ThreadID,
+			&i.AccountDeleted,
+			&i.MeetingLink,
+			&i.Paid,
+		); err != nil {
 			return nil, err
 		}
 		items = append(items, i)
@@ -824,6 +916,28 @@ type OpenTimeParams struct {
 func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
 	_, err := q.db.Exec(ctx, openTime, arg.CoachUserID, arg.ToTime, arg.FromTime)
 	return err
+}
+
+const setBookingPaid = `-- name: SetBookingPaid :execrows
+UPDATE bookings
+SET paid_at = CASE WHEN $1::boolean THEN COALESCE(paid_at, now()) END
+WHERE id = $2 AND (status = 'CONFIRMED' OR NOT $1::boolean)
+`
+
+type SetBookingPaidParams struct {
+	Paid bool      `json:"paid"`
+	ID   uuid.UUID `json:"id"`
+}
+
+// Repeating it keeps the time it was first noted. Leaves updated_at alone, which
+// MarkReminded takes for the learner's last change. A cancelled session
+// can't become paid, but the note can be taken back once the money was returned.
+func (q *Queries) SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setBookingPaid, arg.Paid, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec
