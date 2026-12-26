@@ -32,6 +32,7 @@ type Booking struct {
 	RemindedAt       pgtype.Timestamptz `json:"reminded_at"`
 	ReviewAskedAt    pgtype.Timestamptz `json:"review_asked_at"`
 	PaidAt           pgtype.Timestamptz `json:"paid_at"`
+	Summary          string             `json:"summary"`
 }
 
 type BookingClosedTime struct {
@@ -66,6 +67,7 @@ type BookingDetail struct {
 	AccountDeleted   bool               `json:"account_deleted"`
 	MeetingLink      string             `json:"meeting_link"`
 	Paid             bool               `json:"paid"`
+	Summary          string             `json:"summary"`
 }
 
 type BookingHour struct {

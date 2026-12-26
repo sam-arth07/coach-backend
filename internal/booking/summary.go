@@ -1,0 +1,82 @@
+package booking
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"net/http"
+	"strings"
+	"unicode/utf8"
+
+	"github.com/jackc/pgx/v5"
+
+	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/db/sqlcgen"
+)
+
+const maxSummaryLen = 2000
+
+var (
+	errNoSummaryYet = apierror.New(http.StatusConflict, "SESSION_NOT_STARTED",
+		"a summary can only be written once the session has started, and not if it was cancelled")
+	errAccountDeleted = apierror.New(http.StatusConflict, "ACCOUNT_DELETED", "this account was deleted")
+)
+
+// Notifier tells a learner about a summary, inside the transaction that saves
+// it. Implemented by internal/notification.
+type Notifier interface {
+	SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
+}
+
+// SetSummary saves what the coach wrote for the learner after a session, and
+// tells the learner when it is the first time. An empty text removes it.
+func (r *Repository) SetSummary(ctx context.Context, b sqlcgen.BookingDetail, summary string) (sqlcgen.BookingDetail, error) {
+	if b.AccountDeleted {
+		return sqlcgen.BookingDetail{}, errAccountDeleted
+	}
+	err := r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
+		isFirst, err := q.SetBookingSummary(ctx, sqlcgen.SetBookingSummaryParams{ID: b.ID, Summary: summary})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errNoSummaryYet
+		}
+		if err != nil {
+			return fmt.Errorf("set booking summary: %w", err)
+		}
+		if !isFirst || summary == "" {
+			return nil
+		}
+		b.Summary = summary
+		return r.notifier.SummaryWritten(ctx, tx, b)
+	})
+	if err != nil {
+		return sqlcgen.BookingDetail{}, err
+	}
+	return r.Get(ctx, b.ID)
+}
+
+// putSummary handles PUT /bookings/{id}/summary with {"summary": "..."}.
+func (h *Handler) putSummary(w http.ResponseWriter, r *http.Request) {
+	b, isCoach, ok := h.participantBooking(w, r)
+	if !ok {
+		return
+	}
+	if !isCoach {
+		apierror.Write(w, r, apierror.Forbidden("only the coach can write the summary of a session"))
+		return
+	}
+	var body struct {
+		Summary *string `json:"summary"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&body); err != nil || body.Summary == nil {
+		apierror.Write(w, r, apierror.Validation("summary is required"))
+		return
+	}
+	summary := strings.TrimSpace(*body.Summary)
+	if utf8.RuneCountInString(summary) > maxSummaryLen {
+		apierror.Write(w, r, apierror.Validation(fmt.Sprintf("summary can have up to %d characters", maxSummaryLen)))
+		return
+	}
+	after, err := h.repo.SetSummary(r.Context(), b, summary)
+	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}

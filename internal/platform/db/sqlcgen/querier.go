@@ -246,6 +246,9 @@ type Querier interface {
 	// MarkReminded takes for the learner's last change. A cancelled session
 	// can't become paid, but the note can be taken back once the money was returned.
 	SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error)
+	// Only for a session that has started. is_first is false when it had a summary
+	// already. Leaves updated_at alone, like SetBookingPaid.
+	SetBookingSummary(ctx context.Context, arg SetBookingSummaryParams) (bool, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error

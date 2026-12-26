@@ -151,7 +151,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -178,6 +178,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.AccountDeleted,
 		&i.MeetingLink,
 		&i.Paid,
+		&i.Summary,
 	)
 	return i, err
 }
@@ -478,7 +479,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -527,6 +528,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.AccountDeleted,
 			&i.MeetingLink,
 			&i.Paid,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -539,7 +541,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -587,6 +589,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.AccountDeleted,
 			&i.MeetingLink,
 			&i.Paid,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -599,7 +602,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 }
 
 const listCancellableBookings = `-- name: ListCancellableBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary FROM booking_details
 WHERE (coach_user_id = $1 OR coachee_user_id = $1)
   AND status = 'CONFIRMED' AND starts_at > now()
 ORDER BY thread_id, starts_at
@@ -637,6 +640,7 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			&i.AccountDeleted,
 			&i.MeetingLink,
 			&i.Paid,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -743,7 +747,7 @@ func (q *Queries) ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) 
 }
 
 const listUnpaidBookings = `-- name: ListUnpaidBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary FROM booking_details
 WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND NOT upcoming AND NOT paid
 ORDER BY starts_at DESC, id
 LIMIT $3 OFFSET $2
@@ -786,6 +790,7 @@ func (q *Queries) ListUnpaidBookings(ctx context.Context, arg ListUnpaidBookings
 			&i.AccountDeleted,
 			&i.MeetingLink,
 			&i.Paid,
+			&i.Summary,
 		); err != nil {
 			return nil, err
 		}
@@ -938,6 +943,31 @@ func (q *Queries) SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) 
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const setBookingSummary = `-- name: SetBookingSummary :one
+WITH before AS (
+    SELECT o.id, o.summary FROM bookings o
+    WHERE o.id = $2 AND o.status = 'CONFIRMED' AND o.starts_at <= now()
+    FOR UPDATE
+)
+UPDATE bookings b SET summary = $1
+FROM before WHERE b.id = before.id
+RETURNING (before.summary = '')::boolean AS is_first
+`
+
+type SetBookingSummaryParams struct {
+	Summary string    `json:"summary"`
+	ID      uuid.UUID `json:"id"`
+}
+
+// Only for a session that has started. is_first is false when it had a summary
+// already. Leaves updated_at alone, like SetBookingPaid.
+func (q *Queries) SetBookingSummary(ctx context.Context, arg SetBookingSummaryParams) (bool, error) {
+	row := q.db.QueryRow(ctx, setBookingSummary, arg.Summary, arg.ID)
+	var is_first bool
+	err := row.Scan(&is_first)
+	return is_first, err
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec

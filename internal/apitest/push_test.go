@@ -6,6 +6,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"coach-backend/internal/booking"
 )
 
 func (a *api) registerDevice(u *user, deviceID string) {
@@ -204,4 +206,49 @@ func TestReviewsAndAnswersNotifyTheOtherSide(t *testing.T) {
 	answer["reply"] = ""
 	a.do(c, "PUT", path, answer, http.StatusNoContent, nil)
 	expect()
+}
+
+func TestCoachSummarizesASession(t *testing.T) {
+	a := newAPI(t)
+	c, learner, stranger := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Zoya")
+	free := a.slots(c)
+	done, ahead := a.book(learner, c, free[0]), a.book(learner, c, free[1])
+	path := "/bookings/" + done.ID + "/summary"
+	a.wantCode(c, "PUT", path, obj{"summary": "Too early"}, http.StatusConflict, "SESSION_NOT_STARTED")
+	if _, err := a.pool.Exec(t.Context(),
+		`UPDATE bookings SET starts_at = now() - interval '1 minute' WHERE id = $1`, done.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.registerDevice(learner, "learner-phone")
+	a.sentPushes()
+
+	summary := func() string {
+		var b booking.Booking
+		a.do(learner, "GET", "/bookings/"+done.ID, nil, http.StatusOK, &b)
+		return b.Summary
+	}
+	a.do(c, "PUT", path, obj{"summary": " Practise scales \n"}, http.StatusOK, nil)
+	if got := a.sentPushes(); summary() != "Practise scales" || len(got) != 1 || got[0].Data["bookingId"] != done.ID || got[0].Body != "Practise scales" {
+		t.Errorf("summary = %q, notifications = %+v", summary(), got)
+	}
+	// Correcting or removing it is no news.
+	a.do(c, "PUT", path, obj{"summary": "Practise scales daily"}, http.StatusOK, nil)
+	if got := summary(); got != "Practise scales daily" {
+		t.Errorf("summary = %q after correcting it", got)
+	}
+	a.do(c, "PUT", path, obj{"summary": ""}, http.StatusOK, nil)
+	if got := a.sentPushes(); summary() != "" || len(got) != 0 {
+		t.Errorf("summary = %q, notifications = %+v", summary(), got)
+	}
+
+	a.do(c, "PUT", path, obj{}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "PUT", path, obj{"summary": strings.Repeat("é", 2001)}, http.StatusUnprocessableEntity, nil)
+	a.do(learner, "PUT", path, obj{"summary": "Hi"}, http.StatusForbidden, nil)
+	a.do(stranger, "PUT", path, obj{"summary": "Hi"}, http.StatusForbidden, nil)
+
+	a.do(learner, "POST", "/bookings/"+ahead.ID+"/cancel", nil, http.StatusOK, nil)
+	a.wantCode(c, "PUT", "/bookings/"+ahead.ID+"/summary", obj{"summary": "Hi"}, http.StatusConflict, "SESSION_NOT_STARTED")
+	a.do(c, "PUT", path, obj{"summary": "Good start"}, http.StatusOK, nil)
+	a.do(learner, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	a.wantCode(c, "PUT", path, obj{"summary": "Hi"}, http.StatusConflict, "ACCOUNT_DELETED")
 }
