@@ -261,6 +261,39 @@ func TestLearnerMovesASession(t *testing.T) {
 	a.wantCode(learner, "POST", "/bookings/"+started.ID+"/move", obj{"startsAtEpochMs": to}, http.StatusConflict, "SESSION_CHANGED")
 }
 
+func TestMovedSessionKeepsItsLength(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	from := a.slots(c)[0]
+	b := a.book(learner, c, from)
+	hours := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+	hours["sessionMinutes"] = 30
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+
+	path := "/bookings/" + b.ID
+	var free booking.Slots
+	a.do(learner, "GET", path+"/slots", nil, http.StatusOK, &free)
+	a.do(c, "GET", path+"/slots", nil, http.StatusForbidden, nil)
+	if *free.SessionMinutes != 60 || len(free.StartsAtEpochMs) == 0 || slices.Contains(free.StartsAtEpochMs, from) {
+		t.Fatalf("times to move to = %+v", free)
+	}
+	to := free.StartsAtEpochMs[0]
+	var moved booking.Booking
+	a.do(learner, "POST", path+"/move", obj{"startsAtEpochMs": to}, http.StatusOK, &moved)
+	if moved.StartsAtEpochMs != to || moved.EndsAtEpochMs-to != b.EndsAtEpochMs-from {
+		t.Errorf("moved = %+v, was %+v", moved, b)
+	}
+}
+
+func TestCancelledSessionCantBeMovedToATimeThatIsGoneEither(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	slots := a.slots(c)
+	b := a.book(learner, c, slots[0])
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+	a.wantCode(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": slots[1] + 60_000}, http.StatusConflict, "SESSION_CHANGED")
+}
+
 func TestMovesAtTheSameMomentDontOverlap(t *testing.T) {
 	a := newAPI(t)
 	c := a.newBookableCoach()

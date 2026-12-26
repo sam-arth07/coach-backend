@@ -161,15 +161,18 @@ func (h *Handler) cancel(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
 }
 
-// move handles POST /bookings/{id}/move. Only the learner can: the coach doesn't
-// know when they are free.
-func (h *Handler) move(w http.ResponseWriter, r *http.Request) {
-	b, isCoach, ok := h.participantBooking(w, r)
-	if !ok {
-		return
+// getSlotsToMove handles GET /bookings/{id}/slots.
+func (h *Handler) getSlotsToMove(w http.ResponseWriter, r *http.Request) {
+	if b, ok := h.movableBooking(w, r); ok {
+		slots, err := h.repo.SlotsToMove(r.Context(), b)
+		respond(w, r, http.StatusOK, slots, err)
 	}
-	if isCoach {
-		apierror.Write(w, r, apierror.Forbidden("only the learner can move a session"))
+}
+
+// move handles POST /bookings/{id}/move.
+func (h *Handler) move(w http.ResponseWriter, r *http.Request) {
+	b, ok := h.movableBooking(w, r)
+	if !ok {
 		return
 	}
 	var body struct {
@@ -181,6 +184,17 @@ func (h *Handler) move(w http.ResponseWriter, r *http.Request) {
 	}
 	after, err := h.repo.Move(r.Context(), b, time.UnixMilli(body.StartsAtEpochMs))
 	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}
+
+// movableBooking is participantBooking for the learner only: the coach doesn't
+// know when they are free.
+func (h *Handler) movableBooking(w http.ResponseWriter, r *http.Request) (sqlcgen.BookingDetail, bool) {
+	b, isCoach, ok := h.participantBooking(w, r)
+	if ok && isCoach {
+		apierror.Write(w, r, apierror.Forbidden("only the learner can move a session"))
+		return b, false
+	}
+	return b, ok
 }
 
 // participantBooking loads the booking in the path and says which side the
