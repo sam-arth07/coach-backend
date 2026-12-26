@@ -101,7 +101,7 @@ func run() error {
 	interestRepo := interest.NewRepository(pool, messagingRepo)
 	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
-	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
+	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo, notifier)
 	// A package that stores anything about a person belongs in this list.
 	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
 

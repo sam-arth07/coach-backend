@@ -50,14 +50,15 @@ var (
 const maxUpcomingPerCoach = 5
 
 type Repository struct {
-	pool  *pgxpool.Pool
-	q     *sqlcgen.Queries
-	inbox Inbox
-	days  SessionDays
+	pool     *pgxpool.Pool
+	q        *sqlcgen.Queries
+	inbox    Inbox
+	days     SessionDays
+	notifier Notifier
 }
 
-func NewRepository(pool *pgxpool.Pool, inbox Inbox, days SessionDays) *Repository {
-	return &Repository{pool: pool, q: sqlcgen.New(pool), inbox: inbox, days: days}
+func NewRepository(pool *pgxpool.Pool, inbox Inbox, days SessionDays, notifier Notifier) *Repository {
+	return &Repository{pool: pool, q: sqlcgen.New(pool), inbox: inbox, days: days, notifier: notifier}
 }
 
 func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx, q *sqlcgen.Queries) error) error {
@@ -701,7 +702,7 @@ func (r *Repository) cancel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, 
 
 // EraseUser cancels the upcoming sessions of someone who deletes their account,
 // so nobody turns up for one, and removes a coach's hours. Past sessions stay
-// for the other side.
+// for the other side, with the coach's summary, like the messages in the chat.
 func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	q := r.q.WithTx(tx)
 	bookings, err := q.ListCancellableBookings(ctx, userID)

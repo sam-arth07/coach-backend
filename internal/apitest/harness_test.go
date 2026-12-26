@@ -153,7 +153,7 @@ func newAPI(t *testing.T) *api {
 	interestRepo := interest.NewRepository(pool, messagingRepo)
 	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
-	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
+	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo, notifier)
 	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
 	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, reminders: booking.NewReminders(pool, notifier), handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),

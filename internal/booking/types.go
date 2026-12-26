@@ -85,6 +85,8 @@ type Booking struct {
 	MeetingLink string `json:"meetingLink"`
 	// Paid is what the coach noted. Both sides see it.
 	Paid bool `json:"paid"`
+	// Summary is what the coach wrote for the learner after the session, "" if nothing.
+	Summary string `json:"summary"`
 }
 
 // Earnings adds up the sessions of a coach that took place.
@@ -108,7 +110,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
 		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
-		MeetingLink: b.MeetingLink, Paid: b.Paid,
+		MeetingLink: b.MeetingLink, Paid: b.Paid, Summary: b.Summary,
 	}
 }
 

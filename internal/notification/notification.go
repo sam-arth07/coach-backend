@@ -85,6 +85,21 @@ func (n *Notifier) SessionEnded(ctx context.Context, tx pgx.Tx, b sqlcgen.Bookin
 	})
 }
 
+// SummaryWritten implements booking.Notifier. The app opens the session, where
+// the summary is.
+func (n *Notifier) SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
+	coach := b.CoachName
+	if coach == "" {
+		coach = "Your coach"
+	}
+	return n.push.Enqueue(ctx, tx, b.CoacheeUserID.String(), push.Message{
+		Title:       coach + " wrote about your session",
+		Body:        b.Summary,
+		CollapseKey: "summary-" + b.ID.String(),
+		Data:        map[string]string{"type": "session", "bookingId": b.ID.String(), "role": "COACHEE"},
+	})
+}
+
 // ReviewReceived implements review.Notifier. The app opens the coach's reviews.
 func (n *Notifier) ReviewReceived(ctx context.Context, tx pgx.Tx, r sqlcgen.UpsertReviewRow) error {
 	body := r.Comment

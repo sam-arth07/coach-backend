@@ -165,6 +165,18 @@ UPDATE bookings
 SET paid_at = CASE WHEN sqlc.arg('paid')::boolean THEN COALESCE(paid_at, now()) END
 WHERE id = sqlc.arg('id') AND (status = 'CONFIRMED' OR NOT sqlc.arg('paid')::boolean);
 
+-- name: SetBookingSummary :one
+-- Only for a session that has started. is_first is false when it had a summary
+-- already. Leaves updated_at alone, like SetBookingPaid.
+WITH before AS (
+    SELECT o.id, o.summary FROM bookings o
+    WHERE o.id = sqlc.arg('id') AND o.status = 'CONFIRMED' AND o.starts_at <= now()
+    FOR UPDATE
+)
+UPDATE bookings b SET summary = sqlc.arg('summary')
+FROM before WHERE b.id = before.id
+RETURNING (before.summary = '')::boolean AS is_first;
+
 -- name: ListUnpaidBookings :many
 -- A coach's sessions that took place and weren't noted as paid, latest first.
 SELECT * FROM booking_details
