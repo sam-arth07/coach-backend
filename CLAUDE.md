@@ -85,6 +85,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   stays in it with `acceptingRequests` false.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).
   The displayed name is the coachee's profile name; `coacheeName` in the request is ignored.
+  The coach can answer it (`PUT /me/reviews/{id}/reply`); editing the review removes the answer, which was to the old text.
 
 **Live-DB verification ran and found one real bug, now fixed.** Docker Desktop was too
 unstable under memory pressure on the dev machine (competing with Android Studio + an

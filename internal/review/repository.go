@@ -96,6 +96,20 @@ func (r *Repository) CountReviews(ctx context.Context, coachUserID uuid.UUID) (i
 	return count, nil
 }
 
+// SetReply saves the coach's answer to a review they received, replacing an
+// earlier one. An empty reply removes it. False if it isn't their review.
+func (r *Repository) SetReply(ctx context.Context, coachUserID, reviewID uuid.UUID, reply string) (bool, error) {
+	arg := sqlcgen.SetReviewReplyParams{ID: reviewID, CoachUserID: coachUserID}
+	if reply != "" {
+		arg.Reply = &reply
+	}
+	n, err := r.q.SetReviewReply(ctx, arg)
+	if err != nil {
+		return false, fmt.Errorf("save reply: %w", err)
+	}
+	return n > 0, nil
+}
+
 // EraseUser removes the reviews a coach received, and the name from those a
 // coachee wrote. Part of deleting an account.
 func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {

@@ -63,7 +63,7 @@ func (q *Queries) EraseReviewerName(ctx context.Context, coacheeUserID pgtype.UU
 }
 
 const getReviewByCoachee = `-- name: GetReviewByCoachee :one
-SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.reply, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
 FROM reviews r
 LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
@@ -80,6 +80,7 @@ type GetReviewByCoacheeRow struct {
 	CoachUserID uuid.UUID          `json:"coach_user_id"`
 	Rating      int32              `json:"rating"`
 	Comment     string             `json:"comment"`
+	Reply       *string            `json:"reply"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	CoacheeName string             `json:"coachee_name"`
 }
@@ -92,6 +93,7 @@ func (q *Queries) GetReviewByCoachee(ctx context.Context, arg GetReviewByCoachee
 		&i.CoachUserID,
 		&i.Rating,
 		&i.Comment,
+		&i.Reply,
 		&i.CreatedAt,
 		&i.CoacheeName,
 	)
@@ -119,7 +121,7 @@ func (q *Queries) HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoach
 }
 
 const listReviewsByCoach = `-- name: ListReviewsByCoach :many
-SELECT r.id, r.coach_user_id, r.rating, r.comment, r.created_at,
+SELECT r.id, r.coach_user_id, r.rating, r.comment, r.reply, r.created_at,
        COALESCE(NULLIF(btrim(cop.name), ''), r.coachee_name)::text AS coachee_name
 FROM reviews r
 LEFT JOIN coachee_profiles cop ON cop.user_id = r.coachee_user_id
@@ -139,6 +141,7 @@ type ListReviewsByCoachRow struct {
 	CoachUserID uuid.UUID          `json:"coach_user_id"`
 	Rating      int32              `json:"rating"`
 	Comment     string             `json:"comment"`
+	Reply       *string            `json:"reply"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	CoacheeName string             `json:"coachee_name"`
 }
@@ -157,6 +160,7 @@ func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoach
 			&i.CoachUserID,
 			&i.Rating,
 			&i.Comment,
+			&i.Reply,
 			&i.CreatedAt,
 			&i.CoacheeName,
 		); err != nil {
@@ -168,6 +172,24 @@ func (q *Queries) ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoach
 		return nil, err
 	}
 	return items, nil
+}
+
+const setReviewReply = `-- name: SetReviewReply :execrows
+UPDATE reviews SET reply = $1 WHERE id = $2 AND coach_user_id = $3
+`
+
+type SetReviewReplyParams struct {
+	Reply       *string   `json:"reply"`
+	ID          uuid.UUID `json:"id"`
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+}
+
+func (q *Queries) SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (int64, error) {
+	result, err := q.db.Exec(ctx, setReviewReply, arg.Reply, arg.ID, arg.CoachUserID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const upsertReview = `-- name: UpsertReview :one
@@ -185,8 +207,10 @@ VALUES (
 ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE
 SET coachee_name = EXCLUDED.coachee_name,
     rating = EXCLUDED.rating,
-    comment = EXCLUDED.comment
-RETURNING id, coach_user_id, coachee_name, rating, comment, created_at, (xmax = 0)::boolean AS created
+    comment = EXCLUDED.comment,
+    -- The coach's answer was to what it said before.
+    reply = CASE WHEN reviews.rating = EXCLUDED.rating AND reviews.comment = EXCLUDED.comment THEN reviews.reply END
+RETURNING id, coach_user_id, coachee_name, rating, comment, reply, created_at, (xmax = 0)::boolean AS created
 `
 
 type UpsertReviewParams struct {
@@ -202,6 +226,7 @@ type UpsertReviewRow struct {
 	CoacheeName string             `json:"coachee_name"`
 	Rating      int32              `json:"rating"`
 	Comment     string             `json:"comment"`
+	Reply       *string            `json:"reply"`
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	Created     bool               `json:"created"`
 }
@@ -225,6 +250,7 @@ func (q *Queries) UpsertReview(ctx context.Context, arg UpsertReviewParams) (Ups
 		&i.CoacheeName,
 		&i.Rating,
 		&i.Comment,
+		&i.Reply,
 		&i.CreatedAt,
 		&i.Created,
 	)

@@ -3,8 +3,11 @@ package review
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"strconv"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -17,12 +20,14 @@ import (
 
 // Review is the guide §3 DTO, camelCase over the wire.
 type Review struct {
-	ID               string `json:"id"`
-	CoachID          string `json:"coachId"`
-	CoacheeName      string `json:"coacheeName"`
-	Rating           int    `json:"rating"`
-	Comment          string `json:"comment"`
-	CreatedAtEpochMs int64  `json:"createdAtEpochMs"`
+	ID          string `json:"id"`
+	CoachID     string `json:"coachId"`
+	CoacheeName string `json:"coacheeName"`
+	Rating      int    `json:"rating"`
+	Comment     string `json:"comment"`
+	// Reply is what the coach answered, null if nothing.
+	Reply            *string `json:"reply"`
+	CreatedAtEpochMs int64   `json:"createdAtEpochMs"`
 }
 
 func toDTO(row sqlcgen.ListReviewsByCoachRow) Review {
@@ -32,6 +37,7 @@ func toDTO(row sqlcgen.ListReviewsByCoachRow) Review {
 		CoacheeName:      row.CoacheeName,
 		Rating:           int(row.Rating),
 		Comment:          row.Comment,
+		Reply:            row.Reply,
 		CreatedAtEpochMs: row.CreatedAt.Time.UnixMilli(),
 	}
 }
@@ -48,6 +54,7 @@ type reviewStore interface {
 	GetReviewBy(ctx context.Context, coachUserID, coacheeUserID uuid.UUID) (*sqlcgen.GetReviewByCoacheeRow, error)
 	ListReviews(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]sqlcgen.ListReviewsByCoachRow, error)
 	CountReviews(ctx context.Context, coachUserID uuid.UUID) (int64, error)
+	SetReply(ctx context.Context, coachUserID, reviewID uuid.UUID, reply string) (bool, error)
 }
 
 type Handler struct {
@@ -156,7 +163,7 @@ func (h *Handler) createReview(w http.ResponseWriter, r *http.Request) {
 	}
 	writeJSON(w, status, toDTO(sqlcgen.ListReviewsByCoachRow{
 		ID: row.ID, CoachUserID: row.CoachUserID, CoacheeName: row.CoacheeName,
-		Rating: row.Rating, Comment: row.Comment, CreatedAt: row.CreatedAt,
+		Rating: row.Rating, Comment: row.Comment, Reply: row.Reply, CreatedAt: row.CreatedAt,
 	}))
 }
 
@@ -188,6 +195,46 @@ func (h *Handler) getMyReview(w http.ResponseWriter, r *http.Request) {
 		out.Review = &review
 	}
 	writeJSON(w, http.StatusOK, out)
+}
+
+// maxReplyLen is in characters.
+const maxReplyLen = 1000
+
+// putReply handles PUT /me/reviews/{reviewId}/reply with {"reply": "..."}. Only
+// the coach the review is about can answer it. An empty text takes the answer back.
+func (h *Handler) putReply(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	id, err := uuid.Parse(chi.URLParam(r, "reviewId"))
+	if err != nil {
+		apierror.Write(w, r, apierror.NotFound("review not found"))
+		return
+	}
+	var req struct {
+		Reply *string `json:"reply"`
+	}
+	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Reply == nil {
+		apierror.Write(w, r, apierror.Validation("reply is required"))
+		return
+	}
+	reply := strings.TrimSpace(*req.Reply)
+	if utf8.RuneCountInString(reply) > maxReplyLen {
+		apierror.Write(w, r, apierror.Validation(fmt.Sprintf("reply can have up to %d characters", maxReplyLen)))
+		return
+	}
+	found, err := h.repo.SetReply(r.Context(), u.ID, id, reply)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	if !found {
+		apierror.Write(w, r, apierror.NotFound("review not found"))
+		return
+	}
+	w.WriteHeader(http.StatusNoContent)
 }
 
 type listReviewsResponse struct {
