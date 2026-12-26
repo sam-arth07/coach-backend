@@ -248,3 +248,62 @@ func TestRetriedInterestIsSentOnce(t *testing.T) {
 	body["coachId"] = other.id
 	a.do(learner, "POST", "/interests", body, http.StatusCreated, nil)
 }
+
+func TestPhotoMessage(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	path := "/threads/" + th.ID + "/messages"
+	photo := a.uploadPhoto(learner)
+	body := obj{"photoRef": photo, "requestId": uuid.NewString()}
+
+	var sent, again messaging.QueryMessage
+	a.do(learner, "POST", path, body, http.StatusCreated, &sent)
+	a.do(learner, "POST", path, body, http.StatusOK, &again)
+	if again.ID != sent.ID {
+		t.Errorf("retry made message %s, want %s", again.ID, sent.ID)
+	}
+
+	msgs := a.messagesAfter(c, th.ID, "")
+	got := msgs[len(msgs)-1]
+	if got.PhotoRef == nil || *got.PhotoRef != photo || got.Text != "📷 Photo" {
+		t.Errorf("coach sees %+v, want the photo %s", got, photo)
+	}
+	if msgs[0].PhotoRef != nil {
+		t.Errorf("a text has the photo %q", *msgs[0].PhotoRef)
+	}
+	if inbox := a.threads(c, "coach"); inbox[0].LastMessagePreview != "📷 Photo" {
+		t.Errorf("preview = %q", inbox[0].LastMessagePreview)
+	}
+
+	for name, bad := range map[string]obj{
+		"someone else's photo": {"photoRef": a.uploadPhoto(c)},
+		"another address":      {"photoRef": "https://example.com/tracker.gif"},
+		"photo with text":      {"photoRef": photo, "text": "Look"},
+		"neither":              {"photoRef": " ", "text": " "},
+	} {
+		t.Run(name, func(*testing.T) { a.do(learner, "POST", path, bad, http.StatusUnprocessableEntity, nil) })
+	}
+}
+
+func TestSentPhotosGoWithTheAccount(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	path := "/threads/" + th.ID + "/messages"
+	theirs, mine := a.uploadPhoto(learner), a.uploadPhoto(c)
+	a.do(learner, "POST", path, obj{"photoRef": theirs}, http.StatusCreated, nil)
+	a.do(c, "POST", path, obj{"photoRef": mine}, http.StatusCreated, nil)
+
+	a.do(learner, "DELETE", "/me", nil, http.StatusNoContent, nil)
+
+	msgs := a.messagesAfter(c, th.ID, "")
+	last := msgs[len(msgs)-2:]
+	if last[0].PhotoRef != nil || last[0].Text != "📷 Photo" {
+		t.Errorf("deleted learner's photo message = %+v", last[0])
+	}
+	if last[1].PhotoRef == nil || *last[1].PhotoRef != mine {
+		t.Errorf("coach's photo message = %+v, want the photo %s", last[1], mine)
+	}
+	a.do(nil, "GET", theirs, nil, http.StatusNotFound, nil)
+}

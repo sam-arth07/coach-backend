@@ -103,7 +103,7 @@ func run() error {
 	learnerRepo := learner.NewRepository(pool)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
 	// A package that stores anything about a person belongs in this list.
-	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
+	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
 
 	scheduler := jobs.NewScheduler(jobs.NewResponsivenessJob(pool), accounts, booking.NewReminders(pool, notifier))
 	scheduler.Start()
@@ -124,7 +124,7 @@ func run() error {
 		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interestRepo, authRepo),
 		review.NewHandler(reviewRepo, authRepo),
-		messaging.NewHandler(messagingRepo, authRepo),
+		messaging.NewHandler(messagingRepo, authRepo, photoRefs),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		learner.NewHandler(learnerRepo, authRepo),
 		notification.NewHandler(pushService, authRepo),

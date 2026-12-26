@@ -13,15 +13,17 @@ import (
 	"coach-backend/internal/auth"
 	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/sqlcgen"
+	"coach-backend/internal/platform/storage"
 )
 
 type Handler struct {
 	repo     *Repository
 	authRepo *auth.Repository
+	refs     storage.Refs
 }
 
-func NewHandler(repo *Repository, authRepo *auth.Repository) *Handler {
-	return &Handler{repo: repo, authRepo: authRepo}
+func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs) *Handler {
+	return &Handler{repo: repo, authRepo: authRepo, refs: refs}
 }
 
 func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
@@ -37,12 +39,13 @@ func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
 	}
 }
 
-func toQueryMessage(m sqlcgen.Message) QueryMessage {
+func (h *Handler) toQueryMessage(m sqlcgen.Message) QueryMessage {
 	return QueryMessage{
 		ID:            m.ID.String(),
 		ThreadID:      m.ThreadID.String(),
 		SenderIsCoach: m.SenderIsCoach,
 		Text:          m.Text,
+		PhotoRef:      h.refs.OptionalURL(m.PhotoKey),
 		SentAtEpochMs: m.SentAt.Time.UnixMilli(),
 	}
 }
@@ -213,7 +216,7 @@ func (h *Handler) getMessages(w http.ResponseWriter, r *http.Request) {
 
 	out := make([]QueryMessage, len(msgs))
 	for i, m := range msgs {
-		out[i] = toQueryMessage(m)
+		out[i] = h.toQueryMessage(m)
 	}
 	writeJSON(w, http.StatusOK, out)
 }
@@ -253,8 +256,11 @@ func (h *Handler) hasReply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"hasReply": has})
 }
 
+// sendMessageRequest holds either a text or a photo.
 type sendMessageRequest struct {
 	Text string `json:"text"`
+	// PhotoRef is one the caller got from POST /media/presign and uploaded.
+	PhotoRef *string `json:"photoRef"`
 	// RequestID is optional. A client that repeats a request with the same id
 	// gets the message it already sent (200) and not a second one (201).
 	RequestID *uuid.UUID `json:"requestId"`
@@ -282,9 +288,9 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		apierror.Write(w, r, apierror.Validation("invalid request body"))
 		return
 	}
-	text := strings.TrimSpace(req.Text)
-	if text == "" {
-		apierror.Write(w, r, apierror.Validation("text is required"))
+	body, err := h.messageBody(u.ID, req)
+	if err != nil {
+		apierror.Write(w, r, err)
 		return
 	}
 
@@ -300,7 +306,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, text, optionalUUID(req.RequestID))
+	msg, created, err := h.repo.SendMessage(r.Context(), thread, isCoach, body, optionalUUID(req.RequestID))
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
@@ -310,7 +316,24 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	if created {
 		status = http.StatusCreated
 	}
-	writeJSON(w, status, toQueryMessage(msg))
+	writeJSON(w, status, h.toQueryMessage(msg))
+}
+
+func (h *Handler) messageBody(sender uuid.UUID, req sendMessageRequest) (Body, error) {
+	text := strings.TrimSpace(req.Text)
+	photoKey, err := h.refs.ClaimOptional(sender, req.PhotoRef)
+	switch {
+	case err != nil:
+		return Body{}, err
+	case photoKey != nil && text != "":
+		return Body{}, apierror.Validation("send a photo and a text as two messages")
+	case photoKey != nil:
+		return PhotoBody(*photoKey), nil
+	case text == "":
+		return Body{}, apierror.Validation("text is required")
+	default:
+		return TextBody(text), nil
+	}
 }
 
 func optionalUUID(id *uuid.UUID) pgtype.UUID {

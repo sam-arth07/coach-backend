@@ -32,7 +32,9 @@ type QueryMessage struct {
 	// client request body. See participantRole in service.go.
 	SenderIsCoach bool   `json:"senderIsCoach"`
 	Text          string `json:"text"`
-	SentAtEpochMs int64  `json:"sentAtEpochMs"`
+	// PhotoRef is set on a photo. Text then only says that it is one.
+	PhotoRef      *string `json:"photoRef"`
+	SentAtEpochMs int64   `json:"sentAtEpochMs"`
 }
 
 // ThreadStats is the coach home's summary of all their conversations.

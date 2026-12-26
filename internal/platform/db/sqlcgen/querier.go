@@ -221,6 +221,7 @@ type Querier interface {
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
 	// Changes nothing when the session has started, or was cancelled or moved meanwhile.
 	MoveBooking(ctx context.Context, arg MoveBookingParams) (int64, error)
+	RemoveMessagePhotosOfUser(ctx context.Context, userID uuid.UUID) error
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error

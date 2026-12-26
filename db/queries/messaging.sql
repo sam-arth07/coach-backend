@@ -92,10 +92,17 @@ SELECT seq FROM messages WHERE thread_id = $1 AND id = $2;
 -- name: InsertMessage :one
 -- clock_timestamp(), not now(): the transaction may have waited for the lock.
 -- No row comes back for a request_id this sender already used in the thread.
-INSERT INTO messages (thread_id, sender_is_coach, text, request_id, sent_at)
-VALUES ($1, $2, $3, $4, clock_timestamp())
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, photo_key, sent_at)
+VALUES ($1, $2, $3, $4, $5, clock_timestamp())
 ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
 RETURNING *;
+
+-- name: RemoveMessagePhotosOfUser :exec
+UPDATE messages m SET photo_key = NULL
+FROM threads t
+WHERE t.id = m.thread_id AND m.photo_key IS NOT NULL
+  AND ((m.sender_is_coach AND t.coach_user_id = sqlc.arg('user_id'))
+    OR (NOT m.sender_is_coach AND t.coachee_user_id = sqlc.arg('user_id')));
 
 -- name: GetMessageByRequestID :one
 SELECT * FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3;

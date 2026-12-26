@@ -152,6 +152,7 @@ type Message struct {
 	SentAt        pgtype.Timestamptz `json:"sent_at"`
 	Seq           int64              `json:"seq"`
 	RequestID     pgtype.UUID        `json:"request_id"`
+	PhotoKey      *string            `json:"photo_key"`
 }
 
 type PushDelivery struct {
