@@ -89,6 +89,13 @@ type Booking struct {
 	Summary string `json:"summary"`
 }
 
+// Summary is what the coach wrote after one of a pair's sessions.
+type Summary struct {
+	BookingID       string `json:"bookingId"`
+	StartsAtEpochMs int64  `json:"startsAtEpochMs"`
+	Summary         string `json:"summary"`
+}
+
 // Earnings adds up the sessions of a coach that took place.
 type Earnings struct {
 	UnpaidSessions int64 `json:"unpaidSessions"`

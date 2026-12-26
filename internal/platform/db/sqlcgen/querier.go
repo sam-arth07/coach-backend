@@ -179,6 +179,9 @@ type Querier interface {
 	// Fine at this scale (~1000 users, guide intro) — see internal/coach/scorer.go.
 	ListCoachesForRanking(ctx context.Context, categoryID *string) ([]ListCoachesForRankingRow, error)
 	ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
+	// The summaries of the pair's sessions before this one, latest first. total is
+	// how many there are on all pages.
+	ListEarlierSummaries(ctx context.Context, arg ListEarlierSummariesParams) ([]ListEarlierSummariesRow, error)
 	// Curated list, no pagination per spec — capped to a sane ceiling so an
 	// unbounded editorial list can't blow up the response.
 	ListFeaturedCoaches(ctx context.Context) ([]ListFeaturedCoachesRow, error)

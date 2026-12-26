@@ -710,6 +710,55 @@ func (q *Queries) ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]str
 	return items, nil
 }
 
+const listEarlierSummaries = `-- name: ListEarlierSummaries :many
+SELECT e.id, e.starts_at, e.summary, count(*) OVER () AS total
+FROM bookings b
+JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
+WHERE b.id = $1 AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> ''
+ORDER BY e.starts_at DESC
+LIMIT $3 OFFSET $2
+`
+
+type ListEarlierSummariesParams struct {
+	BookingID   uuid.UUID `json:"booking_id"`
+	OffsetCount int32     `json:"offset_count"`
+	LimitCount  int32     `json:"limit_count"`
+}
+
+type ListEarlierSummariesRow struct {
+	ID       uuid.UUID          `json:"id"`
+	StartsAt pgtype.Timestamptz `json:"starts_at"`
+	Summary  string             `json:"summary"`
+	Total    int64              `json:"total"`
+}
+
+// The summaries of the pair's sessions before this one, latest first. total is
+// how many there are on all pages.
+func (q *Queries) ListEarlierSummaries(ctx context.Context, arg ListEarlierSummariesParams) ([]ListEarlierSummariesRow, error) {
+	rows, err := q.db.Query(ctx, listEarlierSummaries, arg.BookingID, arg.OffsetCount, arg.LimitCount)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListEarlierSummariesRow
+	for rows.Next() {
+		var i ListEarlierSummariesRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.StartsAt,
+			&i.Summary,
+			&i.Total,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTakenTimes = `-- name: ListTakenTimes :many
 SELECT starts_at, ends_at FROM bookings
 WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > $2 AND starts_at < $3
