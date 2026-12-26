@@ -51,7 +51,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - Bookings (`internal/booking`): the coach sets weekly hours in their own time zone, `GET /coaches/{id}/slots`
   lists the free times of the next 14 days, `POST /bookings` books one right away. The coach
   doesn't have to accept it (Samarth's choice), and either side can cancel before it starts.
-  The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
+  `daysOff` in the hours are single dates without sessions; ones already booked that day stay. Leaving it out of the
+  `PUT` keeps them, because older apps don't send it. The `bookings_no_overlap` constraint is what prevents double booking. `upcoming` is worked out in the
   `booking_details` view, so read bookings through it. A booking posts a chat message from each side; the
   coach's "Session confirmed" is what keeps it from lowering their reply rate. A cancellation posts one too. Each locks the
   conversation, then the coach's `booking_settings` row, then the booking. A coach with booking hours has

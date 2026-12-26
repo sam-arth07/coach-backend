@@ -16,6 +16,16 @@ DELETE FROM booking_hours WHERE coach_user_id = $1;
 -- name: InsertBookingHours :exec
 INSERT INTO booking_hours (coach_user_id, day_of_week, start_minute, end_minute) VALUES ($1, $2, $3, $4);
 
+-- name: ListDaysOff :many
+SELECT to_char(day, 'YYYY-MM-DD')::text AS day FROM booking_days_off WHERE coach_user_id = $1 ORDER BY day;
+
+-- name: DeleteDaysOff :exec
+DELETE FROM booking_days_off WHERE coach_user_id = $1;
+
+-- name: InsertDaysOff :exec
+INSERT INTO booking_days_off (coach_user_id, day)
+SELECT sqlc.arg('coach_user_id')::uuid, d::date FROM unnest(sqlc.arg('days')::text[]) AS d;
+
 -- name: GetBookableCoach :one
 -- What a booking needs to know about the coach. internal/coach owns the table.
 SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1;

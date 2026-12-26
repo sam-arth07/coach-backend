@@ -7,6 +7,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 
@@ -119,6 +120,53 @@ func TestCoachSetsBookingHours(t *testing.T) {
 	}
 	a.do(a.newLearner("Ravi"), "PUT", "/me/booking-hours", hoursBody("MONDAY"), http.StatusForbidden, nil)
 	a.do(nil, "GET", "/coaches/"+uuid.NewString()+"/slots", nil, http.StatusNotFound, nil)
+}
+
+func TestCoachTakesDaysOff(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	loc, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	date := func(ms int64) string { return time.UnixMilli(ms).In(loc).Format(time.DateOnly) }
+	before := a.slots(c)
+	taken := before[len(before)-1]
+	away := date(taken)
+	session := a.book(learner, c, before[len(before)-2])
+	yesterday := time.Now().In(loc).AddDate(0, 0, -1).Format(time.DateOnly)
+
+	body := hoursBody("MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")
+	body["daysOff"] = []string{away, yesterday, away}
+	var h booking.Hours
+	a.do(c, "PUT", "/me/booking-hours", body, http.StatusOK, &h)
+	if !slices.Equal(h.DaysOff, []string{away}) {
+		t.Fatalf("days off = %v, want only %s", h.DaysOff, away)
+	}
+	if got := a.slots(c); len(got) == 0 || slices.ContainsFunc(got, func(ms int64) bool { return date(ms) == away }) {
+		t.Errorf("free times = %v, want some, and none on %s", got, away)
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, taken), http.StatusConflict, "SLOT_TAKEN")
+	if got := a.bookings(learner, "coachee", "upcoming"); len(got) != 1 || got[0].ID != session.ID {
+		t.Errorf("sessions = %+v, want the booked one to stay", got)
+	}
+
+	// An app from before days off saves hours without them.
+	delete(body, "daysOff")
+	a.do(c, "PUT", "/me/booking-hours", body, http.StatusOK, &h)
+	if !slices.Equal(h.DaysOff, []string{away}) {
+		t.Errorf("days off after an older app saved = %v, want %s", h.DaysOff, away)
+	}
+	body["daysOff"] = []string{}
+	h = booking.Hours{}
+	a.do(c, "PUT", "/me/booking-hours", body, http.StatusOK, &h)
+	if h.DaysOff == nil || len(h.DaysOff) != 0 || !slices.Contains(a.slots(c), taken) {
+		t.Errorf("days off = %#v, want none, and %d free again", h.DaysOff, taken)
+	}
+	for _, bad := range []string{"tomorrow", "0000-01-01"} {
+		body["daysOff"] = []string{bad}
+		a.do(c, "PUT", "/me/booking-hours", body, http.StatusUnprocessableEntity, nil)
+	}
 }
 
 func TestBookingIsConfirmedRightAway(t *testing.T) {

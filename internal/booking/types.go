@@ -1,6 +1,6 @@
 // Package booking lets a coachee book a session in the hours a coach set. The
 // coach doesn't have to accept it, and either side can cancel. It owns
-// booking_settings, booking_hours and bookings. No money moves through the app:
+// booking_settings, booking_hours, booking_days_off and bookings. No money moves through the app:
 // the price is only recorded.
 package booking
 
@@ -21,6 +21,9 @@ type Hours struct {
 	TimeZone       *string  `json:"timeZone"` // IANA name, e.g. "Asia/Kolkata"
 	SessionMinutes *int     `json:"sessionMinutes"`
 	Windows        []Window `json:"windows"`
+	// DaysOff are the dates from today on without sessions, like "2026-12-28", in
+	// the coach's time zone. A body without them, as older apps send, keeps them.
+	DaysOff []string `json:"daysOff"`
 }
 
 // Window is one stretch of a weekday, in minutes since midnight in the coach's
@@ -84,11 +87,14 @@ const (
 	cancelled = "CANCELLED"
 )
 
-const minutesPerDay = 24 * 60
+const (
+	minutesPerDay = 24 * 60
+	maxDaysOff    = 100
+)
 
 var sessionLengths = []int{30, 45, 60, 90}
 
-// validateHours checks what a coach sent and puts the windows in order.
+// validateHours checks what a coach sent, and puts the windows and days in order.
 func validateHours(h *Hours) error {
 	if h.TimeZone == nil || *h.TimeZone == "" || *h.TimeZone == "Local" {
 		return apierror.Validation("timeZone is required")
@@ -119,6 +125,21 @@ func validateHours(h *Hours) error {
 	for i := 1; i < len(h.Windows); i++ {
 		if prev, w := h.Windows[i-1], h.Windows[i]; prev.Day == w.Day && w.StartMinute < prev.EndMinute {
 			return apierror.Validation("windows on the same day must not overlap")
+		}
+	}
+	return validateDaysOff(h)
+}
+
+func validateDaysOff(h *Hours) error {
+	slices.Sort(h.DaysOff)
+	h.DaysOff = slices.Compact(h.DaysOff)
+	if len(h.DaysOff) > maxDaysOff {
+		return apierror.Validation(fmt.Sprintf("daysOff can have up to %d dates", maxDaysOff))
+	}
+	for _, day := range h.DaysOff {
+		// Postgres has no year 0.
+		if date, err := time.Parse(time.DateOnly, day); err != nil || date.Year() < 2000 {
+			return apierror.Validation(fmt.Sprintf("daysOff has invalid date %q", day))
 		}
 	}
 	return nil
