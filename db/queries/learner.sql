@@ -21,3 +21,39 @@ DELETE FROM learner_notes WHERE coach_user_id = $1 AND coachee_user_id = $2;
 
 -- name: DeleteLearnerNotesOfUser :exec
 DELETE FROM learner_notes WHERE coach_user_id = sqlc.arg('user_id') OR coachee_user_id = sqlc.arg('user_id');
+
+-- name: ListLearners :many
+-- Everyone who booked this coach, or whom the coach has a note about. Whoever
+-- comes next is first, then those without a session ahead, last seen first.
+SELECT t.id AS thread_id, COALESCE(cop.name, '')::text AS name, cop.photo_ref,
+       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note,
+       s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at
+FROM threads t
+JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+LEFT JOIN learner_notes n ON n.coach_user_id = t.coach_user_id AND n.coachee_user_id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT count(*) AS sessions,
+           count(*) FILTER (WHERE b.ends_at <= now()) AS sessions_done,
+           count(*) FILTER (WHERE b.ends_at <= now() AND b.paid_at IS NULL) AS unpaid_sessions,
+           (max(b.starts_at) FILTER (WHERE b.ends_at <= now()))::timestamptz AS last_session_at,
+           (min(b.starts_at) FILTER (WHERE b.ends_at > now()))::timestamptz AS next_session_at
+    FROM bookings b
+    WHERE b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id AND b.status = 'CONFIRMED'
+) s
+WHERE t.coach_user_id = sqlc.arg('coach_user_id') AND (s.sessions > 0 OR n.text IS NOT NULL)
+  AND strpos(lower(COALESCE(cop.name, '')), lower(sqlc.arg('name_part')::text)) > 0
+ORDER BY s.next_session_at NULLS LAST, s.last_session_at DESC NULLS LAST, t.id
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountLearners :one
+-- How many ListLearners has on all pages.
+SELECT count(*)
+FROM threads t
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+WHERE t.coach_user_id = sqlc.arg('coach_user_id')
+  AND strpos(lower(COALESCE(cop.name, '')), lower(sqlc.arg('name_part')::text)) > 0
+  AND (EXISTS (SELECT 1 FROM bookings b WHERE b.coach_user_id = t.coach_user_id
+               AND b.coachee_user_id = t.coachee_user_id AND b.status = 'CONFIRMED')
+       OR EXISTS (SELECT 1 FROM learner_notes n WHERE n.coach_user_id = t.coach_user_id
+                  AND n.coachee_user_id = t.coachee_user_id));

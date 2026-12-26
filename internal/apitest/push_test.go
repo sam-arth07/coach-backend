@@ -312,6 +312,7 @@ func TestLearnersHearAboutAFreeTime(t *testing.T) {
 	if n := a.count("free_time_alerts"); n != 0 {
 		t.Errorf("%d alerts about a deleted coach", n)
 	}
+	a.do(learner, "PUT", path(other), obj{"on": true}, http.StatusNotFound, nil)
 
 	a.do(learner, "PUT", path(c), obj{}, http.StatusUnprocessableEntity, nil)
 	a.do(learner, "PUT", path(learner), obj{"on": true}, http.StatusNotFound, nil)

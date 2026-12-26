@@ -11,6 +11,7 @@ import (
 
 	"coach-backend/internal/auth"
 	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/storage"
 )
 
 const maxNoteLen = 2000
@@ -18,10 +19,11 @@ const maxNoteLen = 2000
 type Handler struct {
 	repo     *Repository
 	authRepo *auth.Repository
+	refs     storage.Refs
 }
 
-func NewHandler(repo *Repository, authRepo *auth.Repository) *Handler {
-	return &Handler{repo: repo, authRepo: authRepo}
+func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs) *Handler {
+	return &Handler{repo: repo, authRepo: authRepo, refs: refs}
 }
 
 // get handles GET /me/learners/{threadId}.

@@ -59,12 +59,7 @@ func (r *Repository) get(ctx context.Context, coachID, threadID uuid.UUID) (sqlc
 }
 
 func toLearner(row sqlcgen.GetLearnerRow) Learner {
-	l := Learner{SessionsDone: row.SessionsDone, Note: row.Note}
-	if row.LastSessionAt.Valid {
-		ms := row.LastSessionAt.Time.UnixMilli()
-		l.LastSessionAtEpochMs = &ms
-	}
-	return l
+	return Learner{SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note}
 }
 
 // SaveNote replaces the coach's note about a learner. One written while the
