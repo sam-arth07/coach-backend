@@ -16,6 +16,7 @@ import (
 	"net/http"
 	"sync/atomic"
 	"time"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
@@ -29,12 +30,16 @@ const (
 	maxDevicesPerUser = 10
 	// maxDeviceIDLength is far above what Firebase uses.
 	maxDeviceIDLength = 512
+	// maxBodyLength, in characters, is more than a phone shows, and keeps a long
+	// text from making the message too big for Firebase.
+	maxBodyLength = 500
 )
 
 // ErrInvalidDevice means a device id can't have come from Firebase.
 var ErrInvalidDevice = errors.New("push: invalid device id")
 
-// Message is one notification. FCM allows about 4 KB for all of it.
+// Message is one notification. FCM allows about 4 KB for all of it, so a long
+// Body is shortened.
 type Message struct {
 	Title string `json:"title"`
 	Body  string `json:"body"`
@@ -121,6 +126,7 @@ func (s *Service) Enqueue(ctx context.Context, tx DB, userID string, m Message) 
 	if m.TTL <= 0 {
 		m.TTL = defaultTTL
 	}
+	m.Body = shorten(m.Body)
 	payload, err := json.Marshal(m)
 	if err != nil {
 		return fmt.Errorf("push: encode message: %w", err)
@@ -172,4 +178,11 @@ func (s *Service) Middleware(next http.Handler) http.Handler {
 			s.Wake()
 		}
 	})
+}
+
+func shorten(text string) string {
+	if utf8.RuneCountInString(text) <= maxBodyLength {
+		return text
+	}
+	return string([]rune(text)[:maxBodyLength-1]) + "…"
 }

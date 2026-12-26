@@ -54,16 +54,18 @@ ORDER BY r.created_at DESC
 LIMIT $2 OFFSET $3;
 
 -- name: SetReviewReply :one
--- Saves nothing, and returns false, if the review no longer says what the coach read.
+-- Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 WITH own AS (
-    SELECT o.id, (o.rating = sqlc.arg('rating') AND o.comment = sqlc.arg('comment'))::bool AS unchanged
+    SELECT o.id, (o.rating = sqlc.arg('rating') AND o.comment = sqlc.arg('comment'))::bool AS unchanged,
+           o.reply IS NOT NULL AS had_reply, o.coachee_user_id, cp.name AS coach_name
     FROM reviews o
+    JOIN coach_profiles cp ON cp.user_id = o.coach_user_id
     WHERE o.id = sqlc.arg('id') AND o.coach_user_id = sqlc.arg('coach_user_id')
-    FOR UPDATE
+    FOR UPDATE OF o
 ), saved AS (
     UPDATE reviews r SET reply = sqlc.narg('reply') FROM own WHERE r.id = own.id AND own.unchanged
 )
-SELECT own.unchanged FROM own;
+SELECT own.unchanged, own.had_reply::bool AS had_reply, own.coachee_user_id, own.coach_name FROM own;
 
 -- name: CountReviewsByCoach :one
 SELECT COUNT(*) FROM reviews WHERE coach_user_id = $1;

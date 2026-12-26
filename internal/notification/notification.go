@@ -85,6 +85,34 @@ func (n *Notifier) SessionEnded(ctx context.Context, tx pgx.Tx, b sqlcgen.Bookin
 	})
 }
 
+// ReviewReceived implements review.Notifier. The app opens the coach's reviews.
+func (n *Notifier) ReviewReceived(ctx context.Context, tx pgx.Tx, r sqlcgen.UpsertReviewRow) error {
+	body := r.Comment
+	if body == "" {
+		body = "Read and answer it"
+	}
+	return n.push.Enqueue(ctx, tx, r.CoachUserID.String(), push.Message{
+		Title:       fmt.Sprintf("%s rated you %d out of 5", r.CoacheeName, r.Rating),
+		Body:        body,
+		CollapseKey: "review-" + r.ID.String(),
+		Data:        map[string]string{"type": "review", "role": "COACH"},
+	})
+}
+
+// ReviewAnswered implements review.Notifier. The app opens the page of the
+// coach in "coachId", where the answer is.
+func (n *Notifier) ReviewAnswered(ctx context.Context, tx pgx.Tx, learnerID, coachID uuid.UUID, coachName, reply string) error {
+	if coachName == "" {
+		coachName = "Your coach"
+	}
+	return n.push.Enqueue(ctx, tx, learnerID.String(), push.Message{
+		Title:       coachName + " answered your review",
+		Body:        reply,
+		CollapseKey: "review-answer-" + coachID.String(),
+		Data:        map[string]string{"type": "reviewAnswer", "coachId": coachID.String(), "role": "COACHEE"},
+	})
+}
+
 // startsIn needs no time zone, which the server doesn't know for a learner. It
 // is rounded to 5 minutes, since it may be read a little later.
 func startsIn(left time.Duration) string {
