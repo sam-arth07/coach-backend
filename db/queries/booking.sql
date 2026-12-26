@@ -89,3 +89,12 @@ ORDER BY thread_id, starts_at;
 
 -- name: DeleteBookingSettings :exec
 DELETE FROM booking_settings WHERE coach_user_id = $1;
+
+-- name: MarkReminded :many
+-- Sessions that start within the notice and weren't reminded of yet. Whoever
+-- booked one shortly before it starts still remembers it.
+UPDATE bookings SET reminded_at = now()
+WHERE status = 'CONFIRMED' AND reminded_at IS NULL
+  AND starts_at > now() AND starts_at <= now() + sqlc.arg('notice')::interval
+  AND created_at < starts_at - 2 * sqlc.arg('notice')::interval
+RETURNING id;

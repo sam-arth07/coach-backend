@@ -129,7 +129,8 @@ type api struct {
 	pushes  pushRecorder
 	handler http.Handler
 	// accounts is for what runs on a schedule and not over HTTP.
-	accounts *account.Service
+	accounts  *account.Service
+	reminders *booking.Reminders
 }
 
 func newAPI(t *testing.T) *api {
@@ -152,7 +153,7 @@ func newAPI(t *testing.T) *api {
 	reviewRepo := review.NewRepository(pool)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo)
 	accounts := account.NewService(pool, authRepo, photos, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, notifier)
-	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, handler: httpserver.NewRouter(httpserver.Options{DB: pool},
+	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, reminders: booking.NewReminders(pool, notifier), handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
 		account.NewHandler(accounts),
 		coach.NewHandler(coachRepo, authRepo),

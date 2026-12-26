@@ -6,7 +6,9 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net/http"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -15,6 +17,7 @@ import (
 	"coach-backend/internal/auth"
 	"coach-backend/internal/messaging"
 	"coach-backend/internal/platform/apierror"
+	"coach-backend/internal/platform/db/sqlcgen"
 	"coach-backend/push"
 )
 
@@ -44,6 +47,44 @@ func (n *Notifier) MessageAdded(ctx context.Context, tx pgx.Tx, t messaging.Thre
 		Data:        map[string]string{"type": "message", "threadId": t.ID.String(), "role": role},
 	})
 }
+
+// SessionSoon implements booking.ReminderSender. The app opens the session from
+// "bookingId", as "role", like a message.
+func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
+	left := time.Until(b.StartsAt.Time)
+	remind := func(userID uuid.UUID, role, other string) error {
+		if other == "" {
+			other = "your coachee"
+		}
+		return n.push.Enqueue(ctx, tx, userID.String(), push.Message{
+			Title:       "Session with " + other,
+			Body:        startsIn(left),
+			CollapseKey: "session-" + b.ID.String(),
+			Data:        map[string]string{"type": "session", "bookingId": b.ID.String(), "role": role},
+			TTL:         left,
+		})
+	}
+	if err := remind(b.CoachUserID, "COACH", b.CoacheeName); err != nil {
+		return err
+	}
+	return remind(b.CoacheeUserID, "COACHEE", b.CoachName)
+}
+
+// startsIn needs no time zone, which the server doesn't know for a learner. It
+// is rounded to 5 minutes, since it may be read a little later.
+func startsIn(left time.Duration) string {
+	switch minutes := int(left.Round(5*time.Minute) / time.Minute); {
+	case minutes >= 60:
+		return "Starts in 1 hour"
+	case minutes > 0:
+		return fmt.Sprintf("Starts in %d minutes", minutes)
+	default:
+		return "Starts now"
+	}
+}
+
+// Wake sends what was queued outside an HTTP request.
+func (n *Notifier) Wake() { n.push.Wake() }
 
 // EraseUser removes what is stored about a user, for account deletion.
 func (n *Notifier) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
