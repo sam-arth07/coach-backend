@@ -292,6 +292,7 @@ func TestCancelledSessionCantBeMovedToATimeThatIsGoneEither(t *testing.T) {
 	b := a.book(learner, c, slots[0])
 	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
 	a.wantCode(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": slots[1] + 60_000}, http.StatusConflict, "SESSION_CHANGED")
+	a.wantCode(learner, "GET", "/bookings/"+b.ID+"/slots", nil, http.StatusConflict, "SESSION_CHANGED")
 }
 
 func TestMovesAtTheSameMomentDontOverlap(t *testing.T) {
