@@ -184,6 +184,12 @@ type ReviewsSuperseded struct {
 	CreatedAt     pgtype.Timestamptz `json:"created_at"`
 }
 
+type SavedCoach struct {
+	CoacheeUserID uuid.UUID          `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID          `json:"coach_user_id"`
+	CreatedAt     pgtype.Timestamptz `json:"created_at"`
+}
+
 type SessionDay struct {
 	CoachUserID uuid.UUID `json:"coach_user_id"`
 	DayOfWeek   string    `json:"day_of_week"`

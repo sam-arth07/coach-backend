@@ -295,3 +295,42 @@ SET name = 'Deleted account', photo_ref = NULL, bio = '', subcategory = NULL, de
     price_per_session = NULL, experience_years = NULL, location = NULL, availability_set = false,
     audience_types = '{}', batch_types = '{}', verification_status = 'NONE', is_featured = false, updated_at = now()
 WHERE user_id = $1;
+
+-- name: ListSavedCoaches :many
+-- Last saved first. A paused coach stays in the list, because the learner put
+-- them there; availability_set says so.
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at, cp.availability_set,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM saved_coaches sc
+JOIN coach_profiles cp ON cp.user_id = sc.coach_user_id
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE sc.coachee_user_id = $1
+  AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+ORDER BY sc.created_at DESC, sc.coach_user_id;
+
+-- name: SaveCoach :execrows
+-- Changes no row when the list is full. Saving someone twice keeps their place.
+INSERT INTO saved_coaches (coachee_user_id, coach_user_id)
+SELECT sqlc.arg('coachee_user_id')::uuid, sqlc.arg('coach_user_id')::uuid
+WHERE EXISTS (
+        SELECT 1 FROM saved_coaches sc
+        WHERE sc.coachee_user_id = sqlc.arg('coachee_user_id') AND sc.coach_user_id = sqlc.arg('coach_user_id')
+      )
+   OR (SELECT COUNT(*) FROM saved_coaches sc WHERE sc.coachee_user_id = sqlc.arg('coachee_user_id')) < sqlc.arg('max_count')::int
+ON CONFLICT (coachee_user_id, coach_user_id) DO UPDATE SET created_at = saved_coaches.created_at;
+
+-- name: UnsaveCoach :exec
+DELETE FROM saved_coaches WHERE coachee_user_id = $1 AND coach_user_id = $2;
+
+-- name: DeleteSavedCoachesOf :exec
+-- Both what someone saved and who saved them.
+DELETE FROM saved_coaches WHERE coachee_user_id = $1 OR coach_user_id = $1;

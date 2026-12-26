@@ -82,6 +82,16 @@ func (q *Queries) DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) e
 	return err
 }
 
+const deleteSavedCoachesOf = `-- name: DeleteSavedCoachesOf :exec
+DELETE FROM saved_coaches WHERE coachee_user_id = $1 OR coach_user_id = $1
+`
+
+// Both what someone saved and who saved them.
+func (q *Queries) DeleteSavedCoachesOf(ctx context.Context, coacheeUserID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deleteSavedCoachesOf, coacheeUserID)
+	return err
+}
+
 const deleteSessionDays = `-- name: DeleteSessionDays :exec
 DELETE FROM session_days WHERE coach_user_id = $1
 `
@@ -774,6 +784,86 @@ func (q *Queries) ListReviewRatingsByCoachIDs(ctx context.Context, coachUserIds 
 	return items, nil
 }
 
+const listSavedCoaches = `-- name: ListSavedCoaches :many
+SELECT
+    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
+    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
+    cp.batch_types, cp.verification_status, cp.created_at, cp.availability_set,
+    (cp.created_at > now() - interval '30 days') AS is_new,
+    COALESCE(itr.interested_count, 0)::int AS interested_count,
+    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
+FROM saved_coaches sc
+JOIN coach_profiles cp ON cp.user_id = sc.coach_user_id
+LEFT JOIN (
+    SELECT coach_user_id, COUNT(*) AS interested_count
+    FROM interests GROUP BY coach_user_id
+) itr ON itr.coach_user_id = cp.user_id
+LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
+WHERE sc.coachee_user_id = $1
+  AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
+ORDER BY sc.created_at DESC, sc.coach_user_id
+`
+
+type ListSavedCoachesRow struct {
+	UserID             uuid.UUID          `json:"user_id"`
+	Name               string             `json:"name"`
+	PhotoRef           *string            `json:"photo_ref"`
+	Bio                string             `json:"bio"`
+	Subcategory        *string            `json:"subcategory"`
+	DeliveryMode       *string            `json:"delivery_mode"`
+	PricePerSession    *int32             `json:"price_per_session"`
+	ExperienceYears    *int32             `json:"experience_years"`
+	Location           *string            `json:"location"`
+	AudienceTypes      []string           `json:"audience_types"`
+	BatchTypes         []string           `json:"batch_types"`
+	VerificationStatus string             `json:"verification_status"`
+	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	AvailabilitySet    bool               `json:"availability_set"`
+	IsNew              bool               `json:"is_new"`
+	InterestedCount    int32              `json:"interested_count"`
+	ResponsiveTier     string             `json:"responsive_tier"`
+}
+
+// Last saved first. A paused coach stays in the list, because the learner put
+// them there; availability_set says so.
+func (q *Queries) ListSavedCoaches(ctx context.Context, coacheeUserID uuid.UUID) ([]ListSavedCoachesRow, error) {
+	rows, err := q.db.Query(ctx, listSavedCoaches, coacheeUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListSavedCoachesRow
+	for rows.Next() {
+		var i ListSavedCoachesRow
+		if err := rows.Scan(
+			&i.UserID,
+			&i.Name,
+			&i.PhotoRef,
+			&i.Bio,
+			&i.Subcategory,
+			&i.DeliveryMode,
+			&i.PricePerSession,
+			&i.ExperienceYears,
+			&i.Location,
+			&i.AudienceTypes,
+			&i.BatchTypes,
+			&i.VerificationStatus,
+			&i.CreatedAt,
+			&i.AvailabilitySet,
+			&i.IsNew,
+			&i.InterestedCount,
+			&i.ResponsiveTier,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSessionDaysByCoachIDs = `-- name: ListSessionDaysByCoachIDs :many
 SELECT coach_user_id, day_of_week FROM session_days
 WHERE coach_user_id = ANY($1::uuid[])
@@ -831,6 +921,32 @@ func (q *Queries) ListSessionPackagesByCoachIDs(ctx context.Context, coachUserId
 		return nil, err
 	}
 	return items, nil
+}
+
+const saveCoach = `-- name: SaveCoach :execrows
+INSERT INTO saved_coaches (coachee_user_id, coach_user_id)
+SELECT $1::uuid, $2::uuid
+WHERE EXISTS (
+        SELECT 1 FROM saved_coaches sc
+        WHERE sc.coachee_user_id = $1 AND sc.coach_user_id = $2
+      )
+   OR (SELECT COUNT(*) FROM saved_coaches sc WHERE sc.coachee_user_id = $1) < $3::int
+ON CONFLICT (coachee_user_id, coach_user_id) DO UPDATE SET created_at = saved_coaches.created_at
+`
+
+type SaveCoachParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	MaxCount      int32     `json:"max_count"`
+}
+
+// Changes no row when the list is full. Saving someone twice keeps their place.
+func (q *Queries) SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error) {
+	result, err := q.db.Exec(ctx, saveCoach, arg.CoacheeUserID, arg.CoachUserID, arg.MaxCount)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const searchCoaches = `-- name: SearchCoaches :many
@@ -922,6 +1038,20 @@ func (q *Queries) SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([
 		return nil, err
 	}
 	return items, nil
+}
+
+const unsaveCoach = `-- name: UnsaveCoach :exec
+DELETE FROM saved_coaches WHERE coachee_user_id = $1 AND coach_user_id = $2
+`
+
+type UnsaveCoachParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+}
+
+func (q *Queries) UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error {
+	_, err := q.db.Exec(ctx, unsaveCoach, arg.CoacheeUserID, arg.CoachUserID)
+	return err
 }
 
 const upsertCoachProfile = `-- name: UpsertCoachProfile :one

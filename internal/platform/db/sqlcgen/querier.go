@@ -49,6 +49,8 @@ type Querier interface {
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
+	// Both what someone saved and who saved them.
+	DeleteSavedCoachesOf(ctx context.Context, coacheeUserID uuid.UUID) error
 	DeleteSessionDays(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteSessionPackages(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteUserRoles(ctx context.Context, userID uuid.UUID) error
@@ -173,6 +175,9 @@ type Querier interface {
 	// an AVG() query.
 	ListReviewRatingsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]ListReviewRatingsByCoachIDsRow, error)
 	ListReviewsByCoach(ctx context.Context, arg ListReviewsByCoachParams) ([]ListReviewsByCoachRow, error)
+	// Last saved first. A paused coach stays in the list, because the learner put
+	// them there; availability_set says so.
+	ListSavedCoaches(ctx context.Context, coacheeUserID uuid.UUID) ([]ListSavedCoachesRow, error)
 	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
 	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
@@ -201,7 +206,10 @@ type Querier interface {
 	// Open chats call this every few seconds, so it writes only on a change.
 	MarkThreadReadByCoach(ctx context.Context, id uuid.UUID) error
 	MarkThreadReadByCoachee(ctx context.Context, id uuid.UUID) error
+	// Changes no row when the list is full. Saving someone twice keeps their place.
+	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
+	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
