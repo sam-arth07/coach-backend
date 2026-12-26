@@ -62,6 +62,31 @@ func TestOpenChatFetchesOnlyNewMessages(t *testing.T) {
 	}
 }
 
+func TestSenderSeesThatTheirMessageWasSeen(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	if th.SeenUntilEpochMs != nil {
+		t.Error("a message counts as seen before the coach opened the chat")
+	}
+
+	first := a.messagesAfter(c, th.ID, "")[0]
+	if got := a.threads(learner, "coachee")[0].SeenUntilEpochMs; got == nil || *got != first.SentAtEpochMs {
+		t.Errorf("seen until %v, want %d", got, first.SentAtEpochMs)
+	}
+
+	a.send(learner, th.ID, "one more")
+	if got := a.threads(learner, "coachee")[0].SeenUntilEpochMs; got != nil {
+		t.Errorf("seen until %d although the coach has a new message", *got)
+	}
+	// The other direction has its own answer.
+	reply := a.send(c, th.ID, "hello")
+	a.messagesAfter(learner, th.ID, "")
+	if got := a.threads(c, "coach")[0].SeenUntilEpochMs; got == nil || *got != reply.SentAtEpochMs {
+		t.Errorf("the coach's reply: seen until %v, want %d", got, reply.SentAtEpochMs)
+	}
+}
+
 // Sending isn't reading: a reply that crossed with the sender's own message
 // hasn't been shown to them yet.
 func TestSendingKeepsUnseenReplyUnread(t *testing.T) {

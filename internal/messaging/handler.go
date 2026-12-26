@@ -36,7 +36,12 @@ func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs, 
 	return &Handler{repo: repo, authRepo: authRepo, refs: refs, calendar: calendar}
 }
 
-func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
+func toQueryThread(t ThreadWithNames, asCoach bool) QueryThread {
+	var seenUntil *int64
+	if t.NewestSentAt.Valid && !unreadForViewer(t.UnreadByCoach, t.UnreadByCoachee, !asCoach) {
+		ms := t.NewestSentAt.Time.UnixMilli()
+		seenUntil = &ms
+	}
 	return QueryThread{
 		ID:                   t.ID.String(),
 		CoachID:              t.CoachUserID.String(),
@@ -44,7 +49,8 @@ func toQueryThread(t ThreadWithNames, unread bool) QueryThread {
 		CoacheeName:          t.CoacheeName,
 		LastMessagePreview:   t.LastMessagePreview,
 		LastMessageAtEpochMs: t.LastMessageAt.Time.UnixMilli(),
-		Unread:               unread,
+		Unread:               unreadForViewer(t.UnreadByCoach, t.UnreadByCoachee, asCoach),
+		SeenUntilEpochMs:     seenUntil,
 		AccountDeleted:       t.AccountDeleted,
 	}
 }
@@ -139,8 +145,7 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 
 	items := make([]QueryThread, len(rows))
 	for i, row := range rows {
-		unread := unreadForViewer(row.UnreadByCoach, row.UnreadByCoachee, asCoach)
-		items[i] = toQueryThread(row, unread)
+		items[i] = toQueryThread(row, asCoach)
 	}
 	writeJSON(w, http.StatusOK, listResponse[QueryThread]{Items: items, Total: total})
 }
@@ -448,9 +453,6 @@ func (h *Handler) createThread(w http.ResponseWriter, r *http.Request) {
 	if result.Created {
 		status = http.StatusCreated
 	}
-	// Caller is always the coachee here (role-gated above), so "unread" in
-	// the response reflects the coachee's own view of the thread they just
-	// created or reused.
-	unread := unreadForViewer(result.Thread.UnreadByCoach, result.Thread.UnreadByCoachee, false)
-	writeJSON(w, status, toQueryThread(result.Thread, unread))
+	// The caller is always the coachee here (role-gated above).
+	writeJSON(w, status, toQueryThread(result.Thread, false))
 }

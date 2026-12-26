@@ -173,6 +173,7 @@ func (q *Queries) GetThreadIDByCoachAndCoachee(ctx context.Context, arg GetThrea
 const getThreadWithNamesByID = `-- name: GetThreadWithNamesByID :one
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
@@ -193,6 +194,7 @@ type GetThreadWithNamesByIDRow struct {
 	UnreadByCoach      bool               `json:"unread_by_coach"`
 	UnreadByCoachee    bool               `json:"unread_by_coachee"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
 	AccountDeleted     bool               `json:"account_deleted"`
@@ -210,6 +212,7 @@ func (q *Queries) GetThreadWithNamesByID(ctx context.Context, id uuid.UUID) (Get
 		&i.UnreadByCoach,
 		&i.UnreadByCoachee,
 		&i.CreatedAt,
+		&i.NewestSentAt,
 		&i.CoachName,
 		&i.CoacheeName,
 		&i.AccountDeleted,
@@ -365,6 +368,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 const listThreadsAsCoach = `-- name: ListThreadsAsCoach :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
@@ -393,6 +397,7 @@ type ListThreadsAsCoachRow struct {
 	UnreadByCoach      bool               `json:"unread_by_coach"`
 	UnreadByCoachee    bool               `json:"unread_by_coachee"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
 	AccountDeleted     bool               `json:"account_deleted"`
@@ -416,6 +421,7 @@ func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoach
 			&i.UnreadByCoach,
 			&i.UnreadByCoachee,
 			&i.CreatedAt,
+			&i.NewestSentAt,
 			&i.CoachName,
 			&i.CoacheeName,
 			&i.AccountDeleted,
@@ -433,6 +439,7 @@ func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoach
 const listThreadsAsCoachee = `-- name: ListThreadsAsCoachee :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
+       (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
        COALESCE(cp.name, '') AS coach_name,
        COALESCE(cop.name, '') AS coachee_name,
        (coach.deleted_at IS NOT NULL OR coachee.deleted_at IS NOT NULL)::boolean AS account_deleted
@@ -461,6 +468,7 @@ type ListThreadsAsCoacheeRow struct {
 	UnreadByCoach      bool               `json:"unread_by_coach"`
 	UnreadByCoachee    bool               `json:"unread_by_coachee"`
 	CreatedAt          pgtype.Timestamptz `json:"created_at"`
+	NewestSentAt       pgtype.Timestamptz `json:"newest_sent_at"`
 	CoachName          string             `json:"coach_name"`
 	CoacheeName        string             `json:"coachee_name"`
 	AccountDeleted     bool               `json:"account_deleted"`
@@ -484,6 +492,7 @@ func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoa
 			&i.UnreadByCoach,
 			&i.UnreadByCoachee,
 			&i.CreatedAt,
+			&i.NewestSentAt,
 			&i.CoachName,
 			&i.CoacheeName,
 			&i.AccountDeleted,

@@ -77,6 +77,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - A chat message is a text, a photo (`photoRef`) or a time the coach suggests (`suggestedStartsAtEpochMs`), never two of them.
   A suggestion must be one of the coach's free times when it is sent, but doesn't reserve it; the learner books it like any other. A photo's text is always "📷 Photo", which is what the inbox,
   the notification and older apps show, and what remains once the sender deletes their account.
+- `seenUntilEpochMs` on a thread says up to which message the other side has seen it. Fetching the messages is what marks them as seen.
 - What a coach knows about a learner (`/me/learners/{threadId}`, `internal/learner`): sessions so far and the coach's own
   note. Nobody else can read the note, the learner included, and it goes when either account is deleted.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach
