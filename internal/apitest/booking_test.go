@@ -228,8 +228,13 @@ func TestCoachClosesASingleTime(t *testing.T) {
 	for range 2 {
 		var got booking.Times
 		a.do(c, "PUT", path, obj{"closed": true}, http.StatusOK, &got)
-		if last := got.Times[len(got.Times)-1]; last.StartsAtEpochMs != closed || !last.Closed || len(got.Times) != len(free)-1 {
-			t.Fatalf("%d times, the last is %+v, want %d closed and the booked one gone", len(got.Times), last, closed)
+		for _, s := range got.Times {
+			if s.Closed != (s.StartsAtEpochMs == closed) || s.StartsAtEpochMs == booked {
+				t.Fatalf("times have %+v, want only %d closed and the booked one gone", s, closed)
+			}
+		}
+		if !slices.Contains(got.Times, booking.Time{StartsAtEpochMs: closed, Closed: true}) {
+			t.Fatalf("the closed time %d isn't among the times", closed)
 		}
 	}
 	if got := a.slots(c); slices.Contains(got, closed) || len(got) != len(free)-2 {
@@ -701,6 +706,11 @@ func TestLearnerBooksTheSameTimeForSeveralWeeks(t *testing.T) {
 		t.Fatalf("a refused request booked %+v", got)
 	}
 
+	// Only the later weeks can be that far ahead, not the first session.
+	farAhead := bookingBody(c, weeks[2])
+	farAhead["laterStartsAtEpochMs"] = []int64{weeks[3]}
+	a.wantCode(learner, "POST", "/bookings", farAhead, http.StatusConflict, "SLOT_TAKEN")
+
 	body["laterStartsAtEpochMs"] = []int64{weeks[3], weeks[1], weeks[1]}
 	var first booking.Booking
 	a.do(learner, "POST", "/bookings", body, http.StatusCreated, &first)
@@ -721,5 +731,20 @@ func TestLearnerBooksTheSameTimeForSeveralWeeks(t *testing.T) {
 	a.do(learner, "POST", "/bookings/"+first.ID+"/cancel", nil, http.StatusOK, nil)
 	if got := a.bookings(learner, "coachee", "upcoming"); len(got) != 2 {
 		t.Errorf("cancelling one week left %d sessions, want 2", len(got))
+	}
+
+	// One that is weeks ahead can move to a day near it.
+	far := got[2]
+	dayBefore := far.StartsAtEpochMs - 24*3_600_000
+	var times booking.Slots
+	if a.do(learner, "GET", "/bookings/"+far.ID+"/slots", nil, http.StatusOK, &times); !slices.Contains(times.StartsAtEpochMs, dayBefore) {
+		t.Errorf("times for the session at %d = %v, want one a day before", far.StartsAtEpochMs, times.StartsAtEpochMs)
+	}
+	a.do(learner, "POST", "/bookings/"+far.ID+"/move", obj{"startsAtEpochMs": dayBefore}, http.StatusOK, nil)
+
+	// And the coach can close a time in those weeks.
+	a.do(c, "PUT", fmt.Sprintf("/me/session-times/%d", weeks[2]), obj{"closed": true}, http.StatusOK, nil)
+	if got := later(); slices.Contains(got, weeks[2]) {
+		t.Error("a closed time is still offered as a later week")
 	}
 }

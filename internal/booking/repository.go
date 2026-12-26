@@ -252,7 +252,7 @@ func (r *Repository) Times(ctx context.Context, coachID uuid.UUID) (Times, error
 	if hours, err := r.GetHours(ctx, coachID); err != nil || len(hours.Windows) == 0 {
 		return out, err
 	}
-	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+	s, err := r.getSchedule(ctx, coachID, nil, maxBookingDays)
 	if err != nil || s == nil {
 		return out, err
 	}
@@ -271,7 +271,7 @@ func (r *Repository) Times(ctx context.Context, coachID uuid.UUID) (Times, error
 // SetClosed takes one of the coach's times off the ones that can be booked, or
 // puts it back. A learner who books it at the same moment keeps their session.
 func (r *Repository) SetClosed(ctx context.Context, coachID uuid.UUID, startsAt time.Time, closed bool) error {
-	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+	s, err := r.getSchedule(ctx, coachID, nil, maxBookingDays)
 	if err != nil {
 		return err
 	}
@@ -305,7 +305,7 @@ func (r *Repository) SetClosed(ctx context.Context, coachID uuid.UUID, startsAt 
 
 // FreeSlots lists the times a coach can be booked at.
 func (r *Repository) FreeSlots(ctx context.Context, coachID uuid.UUID) (Slots, error) {
-	return r.freeSlots(ctx, coachID, nil)
+	return r.freeSlots(ctx, coachID, nil, bookingDays)
 }
 
 // weeklyAfter lists the free times at the same hour on the same weekday in the
@@ -324,7 +324,7 @@ func (s *schedule) weeklyAfter(start time.Time) []time.Time {
 // LaterSlots lists what weeklyAfter does for a session that starts at start.
 func (r *Repository) LaterSlots(ctx context.Context, coachID uuid.UUID, start time.Time) (Slots, error) {
 	out := Slots{StartsAtEpochMs: []int64{}}
-	s, err := r.getSchedule(ctx, coachID, nil, bookingDays+7*laterWeeks)
+	s, err := r.getSchedule(ctx, coachID, nil, maxBookingDays)
 	if err != nil || s == nil {
 		return out, err
 	}
@@ -341,18 +341,25 @@ func (r *Repository) SlotsToMove(ctx context.Context, b sqlcgen.BookingDetail) (
 	if !canMove(b) {
 		return Slots{}, errCannotMove
 	}
-	return r.freeSlots(ctx, b.CoachUserID, timeOf(b))
+	return r.freeSlots(ctx, b.CoachUserID, timeOf(b), daysToMove(b))
 }
 
 func canMove(b sqlcgen.BookingDetail) bool {
 	return b.Status != cancelled && b.StartsAt.Time.After(time.Now())
 }
 
+// daysToMove is how far ahead the times to move a session to can be. For one that
+// was booked weeks ahead that includes the week after it. By UTC dates, which
+// can't be more than a day off anywhere.
+func daysToMove(b sqlcgen.BookingDetail) int {
+	return min(max(bookingDays, daysAhead(b.StartsAt.Time, time.UTC)+8), maxBookingDays)
+}
+
 func timeOf(b sqlcgen.BookingDetail) *interval { return &interval{b.StartsAt.Time, b.EndsAt.Time} }
 
-func (r *Repository) freeSlots(ctx context.Context, coachID uuid.UUID, moving *interval) (Slots, error) {
+func (r *Repository) freeSlots(ctx context.Context, coachID uuid.UUID, moving *interval, days int) (Slots, error) {
 	out := Slots{StartsAtEpochMs: []int64{}}
-	s, err := r.getSchedule(ctx, coachID, moving, bookingDays)
+	s, err := r.getSchedule(ctx, coachID, moving, days)
 	if err != nil || s == nil {
 		return out, err
 	}
@@ -393,7 +400,7 @@ func (req request) days() int {
 	if len(req.later) == 0 {
 		return bookingDays
 	}
-	return bookingDays + 7*laterWeeks
+	return maxBookingDays
 }
 
 // Create books a session, along with any later ones, and tells both sides in the chat, in one transaction.
@@ -412,7 +419,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		b, err := r.Get(ctx, id)
 		return b, false, err
 	}
-	if s == nil || !slices.ContainsFunc(s.slots, req.startsAt.Equal) {
+	if s == nil || !slices.ContainsFunc(s.slots, req.startsAt.Equal) || daysAhead(req.startsAt, s.loc) >= bookingDays {
 		return sqlcgen.BookingDetail{}, false, errSlotTaken
 	}
 	weekly := s.weeklyAfter(req.startsAt)
@@ -582,7 +589,7 @@ func (r *Repository) Move(ctx context.Context, b sqlcgen.BookingDetail, startsAt
 	if !canMove(b) {
 		return sqlcgen.BookingDetail{}, errCannotMove
 	}
-	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b), bookingDays)
+	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b), daysToMove(b))
 	if err != nil {
 		return sqlcgen.BookingDetail{}, err
 	}
