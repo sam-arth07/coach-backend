@@ -172,7 +172,8 @@ type schedule struct {
 // getSchedule returns nil when the coach can't be booked: no hours, or a
 // profile without the price and place a booking records. For a session that is
 // being moved, moving is its time now: it keeps that length and doesn't block
-// the times around it. The slots are those of that many days from today on.
+// the times around it. The slots are those of that many days from today on, or of
+// the ones in daysToMove if that is more.
 func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID, moving *interval, days int) (*schedule, error) {
 	coach, err := r.q.GetBookableCoach(ctx, coachID)
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -193,6 +194,9 @@ func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID, moving 
 		return nil, fmt.Errorf("load time zone: %w", err)
 	}
 
+	if moving != nil {
+		days = max(days, daysToMove(moving.start, loc))
+	}
 	now := time.Now()
 	rows, err := r.q.ListTakenTimes(ctx, sqlcgen.ListTakenTimesParams{
 		CoachUserID: coachID, FromTime: timestamp(now), ToTime: timestamp(now.AddDate(0, 0, days+1)),
@@ -341,18 +345,21 @@ func (r *Repository) SlotsToMove(ctx context.Context, b sqlcgen.BookingDetail) (
 	if !canMove(b) {
 		return Slots{}, errCannotMove
 	}
-	return r.freeSlots(ctx, b.CoachUserID, timeOf(b), daysToMove(b))
+	return r.freeSlots(ctx, b.CoachUserID, timeOf(b), bookingDays)
 }
 
 func canMove(b sqlcgen.BookingDetail) bool {
 	return b.Status != cancelled && b.StartsAt.Time.After(time.Now())
 }
 
-// daysToMove is how far ahead the times to move a session to can be. For one that
-// was booked weeks ahead that includes the week after it. By UTC dates, which
-// can't be more than a day off anywhere.
-func daysToMove(b sqlcgen.BookingDetail) int {
-	return min(max(bookingDays, daysAhead(b.StartsAt.Time, time.UTC)+8), maxBookingDays)
+// daysToMove is how far ahead the times to move a session to can be. Only one
+// that was booked weeks ahead gets more than the usual days: up to a week after it.
+func daysToMove(start time.Time, loc *time.Location) int {
+	ahead := daysAhead(start, loc)
+	if ahead < bookingDays {
+		return bookingDays
+	}
+	return min(ahead+8, maxBookingDays)
 }
 
 func timeOf(b sqlcgen.BookingDetail) *interval { return &interval{b.StartsAt.Time, b.EndsAt.Time} }
@@ -589,7 +596,7 @@ func (r *Repository) Move(ctx context.Context, b sqlcgen.BookingDetail, startsAt
 	if !canMove(b) {
 		return sqlcgen.BookingDetail{}, errCannotMove
 	}
-	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b), daysToMove(b))
+	s, err := r.getSchedule(ctx, b.CoachUserID, timeOf(b), bookingDays)
 	if err != nil {
 		return sqlcgen.BookingDetail{}, err
 	}

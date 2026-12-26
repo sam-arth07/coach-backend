@@ -742,6 +742,15 @@ func TestLearnerBooksTheSameTimeForSeveralWeeks(t *testing.T) {
 	}
 	a.do(learner, "POST", "/bookings/"+far.ID+"/move", obj{"startsAtEpochMs": dayBefore}, http.StatusOK, nil)
 
+	// One within the usual two weeks can't be walked out of them.
+	free = a.slots(c)
+	ravi := a.newLearner("Ravi")
+	last := a.book(ravi, c, free[len(free)-1])
+	a.do(ravi, "GET", "/bookings/"+last.ID+"/slots", nil, http.StatusOK, &times)
+	if latest := slices.Max(times.StartsAtEpochMs); latest > last.StartsAtEpochMs {
+		t.Errorf("a session at %d can move to %d, beyond the usual days", last.StartsAtEpochMs, latest)
+	}
+
 	// And the coach can close a time in those weeks.
 	a.do(c, "PUT", fmt.Sprintf("/me/session-times/%d", weeks[2]), obj{"closed": true}, http.StatusOK, nil)
 	if got := later(); slices.Contains(got, weeks[2]) {
