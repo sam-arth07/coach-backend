@@ -74,7 +74,10 @@ func (r *Repository) List(ctx context.Context, coachID uuid.UUID, namePart strin
 	items := make([]Listed, len(rows))
 	for i, row := range rows {
 		items[i] = Listed{
-			Learner:              Learner{SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note, Goal: row.Goal},
+			Learner: Learner{
+				SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note, Goal: row.Goal,
+				TasksToDo: row.TasksToDo, TasksDone: row.TasksDone,
+			},
 			ThreadID:             row.ThreadID.String(),
 			Name:                 row.Name,
 			PhotoRef:             row.PhotoRef,
