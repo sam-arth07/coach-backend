@@ -99,6 +99,9 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   note. Nobody else can read the note, the learner included, and it goes when either account is deleted.
   It comes with the `goal` from the learner's profile, which the coaches they have a conversation with can read.
   `GET /me/learners` lists everyone who booked the coach or whom they have a note about, with the next session and how many are unpaid.
+- Practice tasks (`internal/practice`) are what a coach gives a learner to do between sessions, by conversation: `/threads/{id}/practice-tasks`
+  for both, `/me/practice-tasks` for what a learner has left with all coaches. Only the coach adds and removes them, only the learner ticks them off.
+  The learner is notified of the first one within 10 minutes, the coach once everything is done. They go when either account is deleted.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach
   stays in it with `acceptingRequests` false.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).

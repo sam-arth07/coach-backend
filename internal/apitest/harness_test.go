@@ -41,6 +41,7 @@ import (
 	"coach-backend/internal/platform/db/dbtest"
 	"coach-backend/internal/platform/httpserver"
 	"coach-backend/internal/platform/storage"
+	"coach-backend/internal/practice"
 	"coach-backend/internal/review"
 	"coach-backend/push"
 )
@@ -154,8 +155,9 @@ func newAPI(t *testing.T) *api {
 	interestRepo := interest.NewRepository(pool, messagingRepo)
 	reviewRepo := review.NewRepository(pool, notifier)
 	learnerRepo := learner.NewRepository(pool)
+	practiceRepo := practice.NewRepository(pool, notifier)
 	bookingRepo := booking.NewRepository(pool, messagingRepo, coachRepo, notifier)
-	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
+	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, practiceRepo, notifier)
 	return &api{t: t, pool: pool, push: pushService, pushes: pushes, accounts: accounts, reminders: booking.NewReminders(pool, notifier), alerts: booking.NewAlerts(bookingRepo, notifier), handler: httpserver.NewRouter(httpserver.Options{DB: pool},
 		auth.NewHandler(authRepo),
 		account.NewHandler(accounts),
@@ -167,6 +169,7 @@ func newAPI(t *testing.T) *api {
 		messaging.NewHandler(messagingRepo, authRepo, photoRefs, bookingRepo),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
 		learner.NewHandler(learnerRepo, authRepo, photoRefs),
+		practice.NewHandler(practiceRepo, authRepo),
 		notification.NewHandler(pushService, authRepo),
 	)}
 }
