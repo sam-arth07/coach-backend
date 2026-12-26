@@ -757,3 +757,47 @@ func TestLearnerBooksTheSameTimeForSeveralWeeks(t *testing.T) {
 		t.Error("a closed time is still offered as a later week")
 	}
 }
+
+func TestEarlierSummariesOfAPair(t *testing.T) {
+	a := newAPI(t)
+	c, learner, other := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Zoya")
+	free := a.slots(c)
+	write := func(u *user, slot int, ago, summary string) string {
+		id := a.book(u, c, free[slot]).ID
+		if _, err := a.pool.Exec(t.Context(),
+			`UPDATE bookings SET starts_at = now() - $2::interval, ends_at = now() - $2::interval + interval '1 hour' WHERE id = $1`, id, ago); err != nil {
+			t.Fatal(err)
+		}
+		a.do(c, "PUT", "/bookings/"+id+"/summary", obj{"summary": summary}, http.StatusOK, nil)
+		return id
+	}
+	first := write(learner, 0, "21 days", "Serve")
+	second := write(learner, 1, "14 days", "Backhand")
+	write(learner, 2, "7 days", "") // nothing written
+	write(other, 3, "10 days", "Someone else's")
+	next := a.book(learner, c, free[4]).ID
+
+	earlier := func(u *user, id, query string) (ids []string, total int) {
+		var page struct {
+			Items []booking.Summary `json:"items"`
+			Total int               `json:"total"`
+		}
+		a.do(u, "GET", "/bookings/"+id+"/earlier-summaries"+query, nil, http.StatusOK, &page)
+		for _, s := range page.Items {
+			ids = append(ids, s.BookingID)
+		}
+		return ids, page.Total
+	}
+	for _, u := range []*user{c, learner} {
+		if ids, total := earlier(u, next, ""); !slices.Equal(ids, []string{second, first}) || total != 2 {
+			t.Errorf("before the next session: %v of %d", ids, total)
+		}
+	}
+	if ids, total := earlier(learner, next, "?limit=1"); !slices.Equal(ids, []string{second}) || total != 2 {
+		t.Errorf("first page: %v of %d", ids, total)
+	}
+	if ids, _ := earlier(learner, second, ""); !slices.Equal(ids, []string{first}) {
+		t.Errorf("before the second session: %v", ids)
+	}
+	a.do(other, "GET", "/bookings/"+next+"/earlier-summaries", nil, http.StatusForbidden, nil)
+}

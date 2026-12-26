@@ -177,6 +177,16 @@ UPDATE bookings b SET summary = sqlc.arg('summary')
 FROM before WHERE b.id = before.id
 RETURNING (before.summary = '')::boolean AS is_first;
 
+-- name: ListEarlierSummaries :many
+-- The summaries of the pair's sessions before this one, latest first. total is
+-- how many there are on all pages.
+SELECT e.id, e.starts_at, e.summary, count(*) OVER () AS total
+FROM bookings b
+JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
+WHERE b.id = sqlc.arg('booking_id') AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> ''
+ORDER BY e.starts_at DESC
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
 -- name: ListUnpaidBookings :many
 -- A coach's sessions that took place and weren't noted as paid, latest first.
 SELECT * FROM booking_details

@@ -9,6 +9,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"coach-backend/internal/platform/apierror"
@@ -55,6 +56,22 @@ func (r *Repository) SetSummary(ctx context.Context, b sqlcgen.BookingDetail, su
 	return r.Get(ctx, b.ID)
 }
 
+// EarlierSummaries returns a page of the summaries of the pair's sessions before
+// this one, and how many there are. For a page beyond the last one that is offset.
+func (r *Repository) EarlierSummaries(ctx context.Context, id uuid.UUID, limit, offset int32) ([]Summary, int64, error) {
+	rows, err := r.q.ListEarlierSummaries(ctx, sqlcgen.ListEarlierSummariesParams{BookingID: id, LimitCount: limit, OffsetCount: offset})
+	if err != nil {
+		return nil, 0, fmt.Errorf("list earlier summaries: %w", err)
+	}
+	out := make([]Summary, len(rows))
+	total := int64(offset)
+	for i, row := range rows {
+		out[i] = Summary{BookingID: row.ID.String(), StartsAtEpochMs: row.StartsAt.Time.UnixMilli(), Summary: row.Summary}
+		total = row.Total
+	}
+	return out, total, nil
+}
+
 // putSummary handles PUT /bookings/{id}/summary with {"summary": "..."}.
 func (h *Handler) putSummary(w http.ResponseWriter, r *http.Request) {
 	b, isCoach, ok := h.participantBooking(w, r)
@@ -79,4 +96,16 @@ func (h *Handler) putSummary(w http.ResponseWriter, r *http.Request) {
 	}
 	after, err := h.repo.SetSummary(r.Context(), b, summary)
 	respond(w, r, http.StatusOK, toBooking(after, h.refs), err)
+}
+
+// getEarlierSummaries handles GET /bookings/{id}/earlier-summaries: what the
+// coach wrote after the pair's sessions before this one, latest first.
+func (h *Handler) getEarlierSummaries(w http.ResponseWriter, r *http.Request) {
+	b, _, ok := h.participantBooking(w, r)
+	if !ok {
+		return
+	}
+	limit, offset := pagination(r)
+	summaries, total, err := h.repo.EarlierSummaries(r.Context(), b.ID, limit, offset)
+	respond(w, r, http.StatusOK, map[string]any{"items": summaries, "total": total}, err)
 }
