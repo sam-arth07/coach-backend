@@ -57,17 +57,19 @@ func (r *Repository) SetSummary(ctx context.Context, b sqlcgen.BookingDetail, su
 }
 
 // EarlierSummaries returns a page of the summaries of the pair's sessions before
-// this one, and how many there are. For a page beyond the last one that is offset.
+// this one, and how many there are.
 func (r *Repository) EarlierSummaries(ctx context.Context, id uuid.UUID, limit, offset int32) ([]Summary, int64, error) {
 	rows, err := r.q.ListEarlierSummaries(ctx, sqlcgen.ListEarlierSummariesParams{BookingID: id, LimitCount: limit, OffsetCount: offset})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list earlier summaries: %w", err)
 	}
 	out := make([]Summary, len(rows))
-	total := int64(offset)
 	for i, row := range rows {
 		out[i] = Summary{BookingID: row.ID.String(), StartsAtEpochMs: row.StartsAt.Time.UnixMilli(), Summary: row.Summary}
-		total = row.Total
+	}
+	total, err := r.q.CountEarlierSummaries(ctx, id)
+	if err != nil {
+		return nil, 0, fmt.Errorf("count earlier summaries: %w", err)
 	}
 	return out, total, nil
 }

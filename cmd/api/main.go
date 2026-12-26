@@ -105,7 +105,7 @@ func run() error {
 	// A package that stores anything about a person belongs in this list.
 	accounts := account.NewService(pool, authRepo, photos, messagingRepo, bookingRepo, interestRepo, reviewRepo, coachRepo, coacheeRepo, learnerRepo, notifier)
 
-	scheduler := jobs.NewScheduler(jobs.NewResponsivenessJob(pool), accounts, booking.NewReminders(pool, notifier))
+	scheduler := jobs.NewScheduler(jobs.NewResponsivenessJob(pool), accounts, booking.NewReminders(pool, notifier), booking.NewAlerts(bookingRepo, notifier))
 	scheduler.Start()
 
 	pushCtx, stopPush := context.WithCancel(context.Background())

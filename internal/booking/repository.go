@@ -717,6 +717,9 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 	if err := q.DeleteBookingSettings(ctx, userID); err != nil {
 		return fmt.Errorf("delete booking settings: %w", err)
 	}
+	if err := q.DeleteFreeTimeAlertsOf(ctx, userID); err != nil {
+		return fmt.Errorf("delete free time alerts: %w", err)
+	}
 	return nil
 }
 

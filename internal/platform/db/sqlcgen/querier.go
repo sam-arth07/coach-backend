@@ -12,6 +12,8 @@ import (
 )
 
 type Querier interface {
+	// Asking again starts the time it is kept for from the beginning.
+	AddFreeTimeAlert(ctx context.Context, arg AddFreeTimeAlertParams) error
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
 	// Changes nothing when it was cancelled already or the session has started.
 	CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error)
@@ -30,6 +32,7 @@ type Querier interface {
 	CountBookingsAsCoach(ctx context.Context, arg CountBookingsAsCoachParams) (int64, error)
 	CountBookingsAsCoachee(ctx context.Context, arg CountBookingsAsCoacheeParams) (int64, error)
 	CountCoaches(ctx context.Context, categoryID *string) (int64, error)
+	CountEarlierSummaries(ctx context.Context, bookingID uuid.UUID) (int64, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
@@ -47,9 +50,14 @@ type Querier interface {
 	DeleteCoachCategories(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteCoachMedia(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteDaysOff(ctx context.Context, coachUserID uuid.UUID) error
+	DeleteFreeTimeAlert(ctx context.Context, arg DeleteFreeTimeAlertParams) error
+	// Both the ones someone asked for and the ones about them.
+	DeleteFreeTimeAlertsOf(ctx context.Context, userID uuid.UUID) error
 	DeleteInterestsForCoach(ctx context.Context, coachUserID uuid.UUID) error
 	DeleteLearnerNote(ctx context.Context, arg DeleteLearnerNoteParams) error
 	DeleteLearnerNotesOfUser(ctx context.Context, userID uuid.UUID) error
+	// After that long, the learner has found someone else.
+	DeleteOldFreeTimeAlerts(ctx context.Context) error
 	DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
@@ -136,6 +144,8 @@ type Querier interface {
 	GetUserByClerkID(ctx context.Context, clerkUserID string) (User, error)
 	GetUserRoles(ctx context.Context, userID uuid.UUID) ([]string, error)
 	HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, error)
+	HasFreeTimeAlert(ctx context.Context, arg HasFreeTimeAlertParams) (bool, error)
+	HasFreeTimeAlerts(ctx context.Context) (bool, error)
 	// Read-only look at internal/messaging's table: a conversation is what makes
 	// a coachee eligible to review a coach.
 	HasThreadWithCoach(ctx context.Context, arg HasThreadWithCoachParams) (bool, error)
@@ -179,8 +189,7 @@ type Querier interface {
 	// Fine at this scale (~1000 users, guide intro) — see internal/coach/scorer.go.
 	ListCoachesForRanking(ctx context.Context, categoryID *string) ([]ListCoachesForRankingRow, error)
 	ListDaysOff(ctx context.Context, coachUserID uuid.UUID) ([]string, error)
-	// The summaries of the pair's sessions before this one, latest first. total is
-	// how many there are on all pages.
+	// The summaries of the pair's sessions before this one, latest first.
 	ListEarlierSummaries(ctx context.Context, arg ListEarlierSummariesParams) ([]ListEarlierSummariesRow, error)
 	// Curated list, no pagination per spec — capped to a sane ceiling so an
 	// unbounded editorial list can't blow up the response.
@@ -254,6 +263,8 @@ type Querier interface {
 	SetBookingSummary(ctx context.Context, arg SetBookingSummaryParams) (bool, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
+	// Removes the alerts about these coaches, so nobody is told twice.
+	TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) ([]TakeFreeTimeAlertsRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	// Without a meeting_link the one there is stays.

@@ -178,14 +178,19 @@ FROM before WHERE b.id = before.id
 RETURNING (before.summary = '')::boolean AS is_first;
 
 -- name: ListEarlierSummaries :many
--- The summaries of the pair's sessions before this one, latest first. total is
--- how many there are on all pages.
-SELECT e.id, e.starts_at, e.summary, count(*) OVER () AS total
+-- The summaries of the pair's sessions before this one, latest first.
+SELECT e.id, e.starts_at, e.summary
 FROM bookings b
 JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
 WHERE b.id = sqlc.arg('booking_id') AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> ''
 ORDER BY e.starts_at DESC
 LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
+
+-- name: CountEarlierSummaries :one
+SELECT count(*)
+FROM bookings b
+JOIN bookings e ON e.coach_user_id = b.coach_user_id AND e.coachee_user_id = b.coachee_user_id
+WHERE b.id = sqlc.arg('booking_id') AND e.starts_at < b.starts_at AND e.status = 'CONFIRMED' AND e.summary <> '';
 
 -- name: ListUnpaidBookings :many
 -- A coach's sessions that took place and weren't noted as paid, latest first.
@@ -206,3 +211,34 @@ CROSS JOIN (
     SELECT date_trunc('month', now(), COALESCE((SELECT s.time_zone FROM booking_settings s WHERE s.coach_user_id = $1), 'UTC')) AS start
 ) m
 WHERE b.coach_user_id = $1 AND b.status = 'CONFIRMED' AND NOT b.upcoming;
+
+-- name: AddFreeTimeAlert :exec
+-- Asking again starts the time it is kept for from the beginning.
+INSERT INTO free_time_alerts (coachee_user_id, coach_user_id) VALUES ($1, $2)
+ON CONFLICT (coachee_user_id, coach_user_id) DO UPDATE SET created_at = now();
+
+-- name: DeleteFreeTimeAlert :exec
+DELETE FROM free_time_alerts WHERE coachee_user_id = $1 AND coach_user_id = $2;
+
+-- name: HasFreeTimeAlert :one
+SELECT EXISTS (SELECT 1 FROM free_time_alerts WHERE coachee_user_id = $1 AND coach_user_id = $2);
+
+-- name: DeleteFreeTimeAlertsOf :exec
+-- Both the ones someone asked for and the ones about them.
+DELETE FROM free_time_alerts WHERE coachee_user_id = sqlc.arg('user_id') OR coach_user_id = sqlc.arg('user_id');
+
+-- name: DeleteOldFreeTimeAlerts :exec
+-- After that long, the learner has found someone else.
+DELETE FROM free_time_alerts WHERE created_at < now() - interval '60 days';
+
+-- name: HasFreeTimeAlerts :one
+SELECT EXISTS (SELECT 1 FROM free_time_alerts);
+
+-- name: TakeFreeTimeAlerts :many
+-- Removes the alerts about these coaches, so nobody is told twice.
+WITH taken AS (
+    DELETE FROM free_time_alerts WHERE coach_user_id = ANY(sqlc.arg('coach_ids')::uuid[])
+    RETURNING coachee_user_id, coach_user_id
+)
+SELECT t.coachee_user_id, t.coach_user_id, cp.name AS coach_name
+FROM taken t JOIN coach_profiles cp ON cp.user_id = t.coach_user_id;
