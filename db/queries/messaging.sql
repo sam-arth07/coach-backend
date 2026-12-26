@@ -1,4 +1,5 @@
 -- name: ListThreadsAsCoach :many
+-- The name is that of the other person.
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
        t.unread_by_coach, t.unread_by_coachee, t.created_at,
        (SELECT m.sent_at FROM messages m WHERE m.thread_id = t.id ORDER BY m.seq DESC LIMIT 1)::timestamptz AS newest_sent_at,
@@ -10,12 +11,17 @@ JOIN users coach ON coach.id = t.coach_user_id
 JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
-WHERE t.coach_user_id = $1
+WHERE t.coach_user_id = sqlc.arg('coach_user_id')
+  AND strpos(lower(COALESCE(cop.name, '')), lower(sqlc.arg('name_part')::text)) > 0
 ORDER BY t.last_message_at DESC, t.id
-LIMIT $2 OFFSET $3;
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
 
 -- name: CountThreadsAsCoach :one
-SELECT count(*) FROM threads WHERE coach_user_id = $1;
+SELECT count(*)
+FROM threads t
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+WHERE t.coach_user_id = sqlc.arg('coach_user_id')
+  AND strpos(lower(COALESCE(cop.name, '')), lower(sqlc.arg('name_part')::text)) > 0;
 
 -- name: ListThreadsAsCoachee :many
 SELECT t.id, t.coach_user_id, t.coachee_user_id, t.last_message_preview, t.last_message_at,
@@ -29,12 +35,17 @@ JOIN users coach ON coach.id = t.coach_user_id
 JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
-WHERE t.coachee_user_id = $1
+WHERE t.coachee_user_id = sqlc.arg('coachee_user_id')
+  AND strpos(lower(COALESCE(cp.name, '')), lower(sqlc.arg('name_part')::text)) > 0
 ORDER BY t.last_message_at DESC, t.id
-LIMIT $2 OFFSET $3;
+LIMIT sqlc.arg('limit_count') OFFSET sqlc.arg('offset_count');
 
 -- name: CountThreadsAsCoachee :one
-SELECT count(*) FROM threads WHERE coachee_user_id = $1;
+SELECT count(*)
+FROM threads t
+JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
+WHERE t.coachee_user_id = sqlc.arg('coachee_user_id')
+  AND strpos(lower(COALESCE(cp.name, '')), lower(sqlc.arg('name_part')::text)) > 0;
 
 -- name: GetThreadByID :one
 SELECT * FROM threads WHERE id = $1;

@@ -112,18 +112,19 @@ func fromGetThreadWithNamesByIDRow(row sqlcgen.GetThreadWithNamesByIDRow) Thread
 }
 
 // ListThreadsAsCoach returns the paginated threads where callerID is the
-// coach, ordered by last_message_at desc, plus the total count for the
+// coach and the coachee's name contains namePart, ordered by last_message_at desc, plus the total count for the
 // pagination envelope.
-func (r *Repository) ListThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID, limit, offset int32) ([]ThreadWithNames, int64, error) {
+func (r *Repository) ListThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID, namePart string, limit, offset int32) ([]ThreadWithNames, int64, error) {
 	rows, err := r.q.ListThreadsAsCoach(ctx, sqlcgen.ListThreadsAsCoachParams{
 		CoachUserID: coachUserID,
-		Limit:       limit,
-		Offset:      offset,
+		NamePart:    namePart,
+		LimitCount:  limit,
+		OffsetCount: offset,
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list threads as coach: %w", err)
 	}
-	total, err := r.q.CountThreadsAsCoach(ctx, coachUserID)
+	total, err := r.q.CountThreadsAsCoach(ctx, sqlcgen.CountThreadsAsCoachParams{CoachUserID: coachUserID, NamePart: namePart})
 	if err != nil {
 		return nil, 0, fmt.Errorf("count threads as coach: %w", err)
 	}
@@ -135,16 +136,17 @@ func (r *Repository) ListThreadsAsCoach(ctx context.Context, coachUserID uuid.UU
 }
 
 // ListThreadsAsCoachee is the coachee-side mirror of ListThreadsAsCoach.
-func (r *Repository) ListThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID, limit, offset int32) ([]ThreadWithNames, int64, error) {
+func (r *Repository) ListThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID, namePart string, limit, offset int32) ([]ThreadWithNames, int64, error) {
 	rows, err := r.q.ListThreadsAsCoachee(ctx, sqlcgen.ListThreadsAsCoacheeParams{
 		CoacheeUserID: coacheeUserID,
-		Limit:         limit,
-		Offset:        offset,
+		NamePart:      namePart,
+		LimitCount:    limit,
+		OffsetCount:   offset,
 	})
 	if err != nil {
 		return nil, 0, fmt.Errorf("list threads as coachee: %w", err)
 	}
-	total, err := r.q.CountThreadsAsCoachee(ctx, coacheeUserID)
+	total, err := r.q.CountThreadsAsCoachee(ctx, sqlcgen.CountThreadsAsCoacheeParams{CoacheeUserID: coacheeUserID, NamePart: namePart})
 	if err != nil {
 		return nil, 0, fmt.Errorf("count threads as coachee: %w", err)
 	}
@@ -167,6 +169,18 @@ func (r *Repository) GetThreadByID(ctx context.Context, id uuid.UUID) (sqlcgen.T
 		return sqlcgen.Thread{}, fmt.Errorf("get thread by id: %w", err)
 	}
 	return t, nil
+}
+
+// GetThreadWithNames is GetThreadByID with what a list of threads shows.
+func (r *Repository) GetThreadWithNames(ctx context.Context, id uuid.UUID) (ThreadWithNames, error) {
+	row, err := r.q.GetThreadWithNamesByID(ctx, id)
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ThreadWithNames{}, apierror.NotFound("thread not found")
+	}
+	if err != nil {
+		return ThreadWithNames{}, fmt.Errorf("get thread with names: %w", err)
+	}
+	return fromGetThreadWithNamesByIDRow(row), nil
 }
 
 // MarkReadAndListMessages marks the thread read for the given side and returns

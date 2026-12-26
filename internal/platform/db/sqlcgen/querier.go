@@ -37,8 +37,8 @@ type Querier interface {
 	CountLearners(ctx context.Context, arg CountLearnersParams) (int64, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
-	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
-	CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
+	CountThreadsAsCoach(ctx context.Context, arg CountThreadsAsCoachParams) (int64, error)
+	CountThreadsAsCoachee(ctx context.Context, arg CountThreadsAsCoacheeParams) (int64, error)
 	CountUpcomingBookings(ctx context.Context, arg CountUpcomingBookingsParams) (int64, error)
 	// No row comes back for a request_id the coachee already used with this coach.
 	CreateInterest(ctx context.Context, arg CreateInterestParams) (Interest, error)
@@ -217,6 +217,7 @@ type Querier interface {
 	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
 	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
+	// The name is that of the other person.
 	ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error)
 	ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error)
 	// A coach's sessions that took place and weren't noted as paid, latest first.
