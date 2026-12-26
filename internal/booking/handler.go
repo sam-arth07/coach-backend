@@ -5,6 +5,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -108,6 +109,22 @@ func (h *Handler) getSlots(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, slots, err)
 }
 
+// getLaterSlots handles GET /coaches/{id}/later-slots?startsAtEpochMs=, the weeks
+// after that time in which the coach is free at the same time.
+func (h *Handler) getLaterSlots(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(w, r, "coach not found")
+	if !ok {
+		return
+	}
+	startsAt, err := strconv.ParseInt(r.URL.Query().Get("startsAtEpochMs"), 10, 64)
+	if err != nil {
+		apierror.Write(w, r, apierror.Validation("startsAtEpochMs must be a number"))
+		return
+	}
+	slots, err := h.repo.LaterSlots(r.Context(), id, time.UnixMilli(startsAt))
+	respond(w, r, http.StatusOK, slots, err)
+}
+
 // getNextFree handles GET /coaches/next-free, for the lists of coaches. Public like those.
 func (h *Handler) getNextFree(w http.ResponseWriter, r *http.Request) {
 	times, err := h.repo.NextFreeTimes(r.Context())
@@ -115,11 +132,13 @@ func (h *Handler) getNextFree(w http.ResponseWriter, r *http.Request) {
 }
 
 type createRequest struct {
-	CoachID         uuid.UUID  `json:"coachId"`
-	StartsAtEpochMs int64      `json:"startsAtEpochMs"`
-	DeliveryMode    string     `json:"deliveryMode"`
-	Note            string     `json:"note"`
-	RequestID       *uuid.UUID `json:"requestId"`
+	CoachID         uuid.UUID `json:"coachId"`
+	StartsAtEpochMs int64     `json:"startsAtEpochMs"`
+	// LaterStartsAtEpochMs are times from later-slots, booked along with it or not at all.
+	LaterStartsAtEpochMs []int64    `json:"laterStartsAtEpochMs"`
+	DeliveryMode         string     `json:"deliveryMode"`
+	Note                 string     `json:"note"`
+	RequestID            *uuid.UUID `json:"requestId"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
@@ -137,8 +156,13 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) {
 		apierror.Write(w, r, err)
 		return
 	}
+	slices.Sort(req.LaterStartsAtEpochMs)
+	var later []time.Time
+	for _, ms := range slices.Compact(req.LaterStartsAtEpochMs) {
+		later = append(later, time.UnixMilli(ms))
+	}
 	b, created, err := h.repo.Create(r.Context(), request{
-		coachID: req.CoachID, coacheeID: u.ID, startsAt: time.UnixMilli(req.StartsAtEpochMs),
+		coachID: req.CoachID, coacheeID: u.ID, startsAt: time.UnixMilli(req.StartsAtEpochMs), later: later,
 		deliveryMode: req.DeliveryMode, note: note, requestID: req.RequestID,
 	})
 	status := http.StatusOK

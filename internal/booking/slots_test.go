@@ -42,30 +42,30 @@ func TestFreeSlots(t *testing.T) {
 	monday := []window{{time.Monday, 7 * 60, 10*60 + 30}} // 28 Dec 2026 is a Monday, and so is 4 Jan
 
 	t.Run("cuts windows into whole sessions for two weeks", func(t *testing.T) {
-		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, nil, nil)
+		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, nil, nil, bookingDays)
 		assertStarts(t, starts(got, ist), "Mon 28 07:00", "Mon 28 08:00", "Mon 28 09:00", "Mon 4 07:00", "Mon 4 08:00", "Mon 4 09:00")
 	})
 	t.Run("leaves out days off", func(t *testing.T) {
-		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, []string{"2026-12-28"}, nil)
+		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, []string{"2026-12-28"}, nil, bookingDays)
 		assertStarts(t, starts(got, ist), "Mon 4 07:00", "Mon 4 08:00", "Mon 4 09:00")
 	})
 	t.Run("leaves out taken times but not the ones next to them", func(t *testing.T) {
-		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, nil, []interval{{at(28, 8, 0), at(28, 9, 0)}})
+		got := freeSlots(at(25, 12, 0), ist, time.Hour, monday, nil, []interval{{at(28, 8, 0), at(28, 9, 0)}}, bookingDays)
 		assertStarts(t, starts(got, ist)[:2], "Mon 28 07:00", "Mon 28 09:00")
 	})
 	t.Run("gives the coach an hour's notice", func(t *testing.T) {
-		got := freeSlots(at(28, 7, 0), ist, time.Hour, monday, nil, nil)
+		got := freeSlots(at(28, 7, 0), ist, time.Hour, monday, nil, nil, bookingDays)
 		assertStarts(t, starts(got, ist)[:2], "Mon 28 08:00", "Mon 28 09:00")
 	})
 	t.Run("uses the coach's day, not UTC's", func(t *testing.T) {
 		// Still Sunday in UTC.
-		got := freeSlots(at(28, 1, 0).UTC(), ist, time.Hour, monday, nil, nil)
+		got := freeSlots(at(28, 1, 0).UTC(), ist, time.Hour, monday, nil, nil, bookingDays)
 		assertStarts(t, starts(got, ist)[:1], "Mon 28 07:00")
 	})
 	t.Run("keeps the hour when the clocks change", func(t *testing.T) {
 		london := mustLoad(t, "Europe/London") // moves forward on Sunday 29 March 2026
 		now := time.Date(2026, time.March, 27, 12, 0, 0, 0, london)
-		got := freeSlots(now, london, time.Hour, []window{{time.Saturday, 540, 600}, {time.Sunday, 540, 600}}, nil, nil)
+		got := freeSlots(now, london, time.Hour, []window{{time.Saturday, 540, 600}, {time.Sunday, 540, 600}}, nil, nil, bookingDays)
 		assertStarts(t, starts(got, london)[:2], "Sat 28 09:00", "Sun 29 09:00")
 	})
 }

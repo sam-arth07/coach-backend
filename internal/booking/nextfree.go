@@ -59,7 +59,7 @@ func (r *Repository) NextFreeTimes(ctx context.Context) ([]NextFree, error) {
 			return nil, fmt.Errorf("load time zone: %w", err)
 		}
 		id := c.CoachUserID
-		slots := freeSlots(now, loc, time.Duration(c.SessionMinutes)*time.Minute, windows[id], off[id], taken[id])
+		slots := freeSlots(now, loc, time.Duration(c.SessionMinutes)*time.Minute, windows[id], off[id], taken[id], bookingDays)
 		if len(slots) > 0 {
 			out = append(out, NextFree{CoachID: id.String(), StartsAtEpochMs: slots[0].UnixMilli()})
 		}
