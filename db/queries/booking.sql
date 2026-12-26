@@ -134,3 +134,23 @@ WHERE b.status = 'CONFIRMED' AND b.review_asked_at IS NULL
   AND NOT EXISTS (SELECT 1 FROM users u
                   WHERE u.id IN (b.coach_user_id, b.coachee_user_id) AND u.deleted_at IS NOT NULL)
 RETURNING b.id;
+
+-- name: ListBookableCoaches :many
+-- Coaches in the lists who can be booked, for the next free time of each.
+SELECT bs.coach_user_id, bs.time_zone, bs.session_minutes
+FROM booking_settings bs JOIN coach_profiles cp ON cp.user_id = bs.coach_user_id
+WHERE cp.availability_set AND cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL;
+
+-- name: ListAllBookingHours :many
+SELECT * FROM booking_hours;
+
+-- name: ListAllDaysOff :many
+SELECT coach_user_id, to_char(day, 'YYYY-MM-DD')::text AS day FROM booking_days_off WHERE day >= current_date - 1;
+
+-- name: ListAllBusyTimes :many
+-- Sessions and closed times of every coach.
+SELECT b.coach_user_id, b.starts_at, b.ends_at FROM bookings b
+WHERE b.status = 'CONFIRMED' AND b.ends_at > sqlc.arg('from_time') AND b.starts_at < sqlc.arg('to_time')
+UNION ALL
+SELECT c.coach_user_id, c.starts_at, c.ends_at FROM booking_closed_times c
+WHERE c.ends_at > sqlc.arg('from_time') AND c.starts_at < sqlc.arg('to_time');

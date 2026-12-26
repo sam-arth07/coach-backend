@@ -5,6 +5,7 @@ import "github.com/go-chi/chi/v5"
 // RegisterRoutes implements httpserver.RouteRegistrar.
 func (h *Handler) RegisterRoutes(r chi.Router) {
 	r.Get("/coaches/{id}/slots", h.getSlots)
+	r.Get("/coaches/next-free", h.getNextFree)
 
 	r.Group(func(r chi.Router) {
 		r.Use(h.authRepo.Middleware())
