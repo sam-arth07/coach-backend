@@ -6,8 +6,12 @@ import (
 )
 
 const (
-	// bookingDays is how far ahead sessions can be booked.
+	// bookingDays is how far ahead a session can be booked on its own.
 	bookingDays = 14
+	// laterWeeks is for how many weeks after a session the same time can be booked along with it.
+	laterWeeks = 4
+	// maxBookingDays is how far ahead a session can be when it is booked along with an earlier one.
+	maxBookingDays = bookingDays + 7*laterWeeks
 	// minNotice is the shortest warning a coach gets before a session.
 	minNotice = time.Hour
 )
@@ -26,14 +30,14 @@ func (i interval) overlaps(o interval) bool {
 }
 
 // freeSlots lists the start of every session that can be booked now, soonest
-// first. Windows are cut into back-to-back sessions of the given length, and
+// first, over that many days from today on. Windows are cut into back-to-back sessions of the given length, and
 // the ones that overlap taken or are on a day off are left out.
-func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows []window, daysOff []string, taken []interval) []time.Time {
+func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows []window, daysOff []string, taken []interval, days int) []time.Time {
 	slots := []time.Time{}
 	earliest := now.Add(minNotice)
 	year, month, day := now.In(loc).Date()
 	step := int(length / time.Minute)
-	for d := range bookingDays {
+	for d := range days {
 		date := time.Date(year, month, day+d, 0, 0, 0, 0, loc)
 		if slices.Contains(daysOff, date.Format(time.DateOnly)) {
 			continue
@@ -56,6 +60,15 @@ func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows 
 	}
 	slices.SortFunc(slots, time.Time.Compare)
 	return slots
+}
+
+// daysAhead is how many dates t is after today in loc.
+func daysAhead(t time.Time, loc *time.Location) int {
+	date := func(t time.Time) time.Time {
+		year, month, day := t.In(loc).Date()
+		return time.Date(year, month, day, 0, 0, 0, 0, time.UTC)
+	}
+	return int(date(t).Sub(date(time.Now())) / (24 * time.Hour))
 }
 
 var weekdays = map[string]time.Weekday{

@@ -228,8 +228,13 @@ func TestCoachClosesASingleTime(t *testing.T) {
 	for range 2 {
 		var got booking.Times
 		a.do(c, "PUT", path, obj{"closed": true}, http.StatusOK, &got)
-		if last := got.Times[len(got.Times)-1]; last.StartsAtEpochMs != closed || !last.Closed || len(got.Times) != len(free)-1 {
-			t.Fatalf("%d times, the last is %+v, want %d closed and the booked one gone", len(got.Times), last, closed)
+		for _, s := range got.Times {
+			if s.Closed != (s.StartsAtEpochMs == closed) || s.StartsAtEpochMs == booked {
+				t.Fatalf("times have %+v, want only %d closed and the booked one gone", s, closed)
+			}
+		}
+		if !slices.Contains(got.Times, booking.Time{StartsAtEpochMs: closed, Closed: true}) {
+			t.Fatalf("the closed time %d isn't among the times", closed)
 		}
 	}
 	if got := a.slots(c); slices.Contains(got, closed) || len(got) != len(free)-2 {
@@ -666,4 +671,89 @@ func TestCoachNotesWhatWasPaid(t *testing.T) {
 	a.do(learner, "PUT", "/bookings/"+ahead.ID+"/paid", obj{"paid": true}, http.StatusForbidden, nil)
 	a.do(learner, "GET", "/me/earnings", nil, http.StatusForbidden, nil)
 	a.do(learner, "GET", "/me/bookings?as=coachee&when=unpaid", nil, http.StatusUnprocessableEntity, nil)
+}
+
+func TestLearnerBooksTheSameTimeForSeveralWeeks(t *testing.T) {
+	a := newAPI(t)
+	c, learner, other := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Meera")
+	// Tomorrow at the latest there are two in a row.
+	free := a.slots(c)
+	i := slices.IndexFunc(free[1:], func(ms int64) bool { return slices.Contains(free, ms-3_600_000) })
+	start := free[1:][i] - 3_600_000
+	later := func() []int64 {
+		var s booking.Slots
+		a.do(nil, "GET", fmt.Sprintf("/coaches/%s/later-slots?startsAtEpochMs=%d", c.id, start), nil, http.StatusOK, &s)
+		return s.StartsAtEpochMs
+	}
+	const week = 7 * 24 * 3_600_000
+	weeks := later()
+	if !slices.Equal(weeks, []int64{start + week, start + 2*week, start + 3*week, start + 4*week}) {
+		t.Fatalf("later weeks = %v after %d", weeks, start)
+	}
+
+	// Someone has the next week already.
+	a.book(other, c, weeks[0])
+	if got := later(); !slices.Equal(got, weeks[1:]) {
+		t.Fatalf("later weeks with one taken = %v", got)
+	}
+	body := bookingBody(c, start)
+	body["requestId"] = uuid.New()
+	body["laterStartsAtEpochMs"] = weeks
+	a.wantCode(learner, "POST", "/bookings", body, http.StatusConflict, "LATER_SLOT_TAKEN")
+	body["laterStartsAtEpochMs"] = []int64{start + week/2}
+	a.wantCode(learner, "POST", "/bookings", body, http.StatusConflict, "LATER_SLOT_TAKEN")
+	if got := a.bookings(learner, "coachee", "upcoming"); len(got) != 0 {
+		t.Fatalf("a refused request booked %+v", got)
+	}
+
+	// Only the later weeks can be that far ahead, not the first session.
+	farAhead := bookingBody(c, weeks[2])
+	farAhead["laterStartsAtEpochMs"] = []int64{weeks[3]}
+	a.wantCode(learner, "POST", "/bookings", farAhead, http.StatusConflict, "SLOT_TAKEN")
+
+	body["laterStartsAtEpochMs"] = []int64{weeks[3], weeks[1], weeks[1]}
+	var first booking.Booking
+	a.do(learner, "POST", "/bookings", body, http.StatusCreated, &first)
+	a.do(learner, "POST", "/bookings", body, http.StatusOK, nil) // a retry
+	got := a.bookings(learner, "coachee", "upcoming")
+	if len(got) != 3 || first.StartsAtEpochMs != start || got[1].StartsAtEpochMs != weeks[1] || got[2].StartsAtEpochMs != weeks[3] || got[2].Price != 800 {
+		t.Fatalf("booked = %+v", got)
+	}
+	if texts := a.messages(c, first.ThreadID); len(texts) != 2 || strings.Count(texts[0], "\nand ") != 2 || strings.Count(texts[1], "\nand ") != 2 {
+		t.Errorf("messages = %q", texts)
+	}
+
+	// Two more would fit, three don't.
+	more := bookingBody(c, start+3_600_000)
+	more["laterStartsAtEpochMs"] = []int64{start + 3_600_000 + week, start + 3_600_000 + 2*week}
+	a.wantCode(learner, "POST", "/bookings", more, http.StatusConflict, "TOO_MANY_SESSIONS")
+
+	a.do(learner, "POST", "/bookings/"+first.ID+"/cancel", nil, http.StatusOK, nil)
+	if got := a.bookings(learner, "coachee", "upcoming"); len(got) != 2 {
+		t.Errorf("cancelling one week left %d sessions, want 2", len(got))
+	}
+
+	// One that is weeks ahead can move to a day near it.
+	far := got[2]
+	dayBefore := far.StartsAtEpochMs - 24*3_600_000
+	var times booking.Slots
+	if a.do(learner, "GET", "/bookings/"+far.ID+"/slots", nil, http.StatusOK, &times); !slices.Contains(times.StartsAtEpochMs, dayBefore) {
+		t.Errorf("times for the session at %d = %v, want one a day before", far.StartsAtEpochMs, times.StartsAtEpochMs)
+	}
+	a.do(learner, "POST", "/bookings/"+far.ID+"/move", obj{"startsAtEpochMs": dayBefore}, http.StatusOK, nil)
+
+	// One within the usual two weeks can't be walked out of them.
+	free = a.slots(c)
+	ravi := a.newLearner("Ravi")
+	last := a.book(ravi, c, free[len(free)-1])
+	a.do(ravi, "GET", "/bookings/"+last.ID+"/slots", nil, http.StatusOK, &times)
+	if latest := slices.Max(times.StartsAtEpochMs); latest > last.StartsAtEpochMs {
+		t.Errorf("a session at %d can move to %d, beyond the usual days", last.StartsAtEpochMs, latest)
+	}
+
+	// And the coach can close a time in those weeks.
+	a.do(c, "PUT", fmt.Sprintf("/me/session-times/%d", weeks[2]), obj{"closed": true}, http.StatusOK, nil)
+	if got := later(); slices.Contains(got, weeks[2]) {
+		t.Error("a closed time is still offered as a later week")
+	}
 }

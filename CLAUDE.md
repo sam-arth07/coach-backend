@@ -62,6 +62,9 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
   `meetingLink` in the hours is the one place where all the coach's online sessions are; leaving it out of the `PUT` keeps it too. Only
   the two people of an upcoming online session see it, on the booking, so don't put it on anything public.
+  `laterStartsAtEpochMs` books the same time in later weeks along with it, all or none, from `GET /coaches/{id}/later-slots`. That is the only way to
+  get further ahead than 14 days. They are separate bookings afterwards, but one chat message announces them.
+  So the coach's own `/me/session-times` cover those weeks too, and a session that is weeks ahead can move to a day near it.
   The coach can note that a session was paid (`PUT /bookings/{id}/paid`), and both sides see it. `GET /me/earnings` adds up their
   sessions that took place, and `GET /me/bookings?as=coach&when=unpaid` lists the ones still to be paid. It is only a note: no payment is checked.
   `GET /coaches/next-free` has the first free time of every listed coach, for the lists; it works them out for all at once.
