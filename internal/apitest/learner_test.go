@@ -3,6 +3,7 @@ package apitest
 import (
 	"context"
 	"net/http"
+	"slices"
 	"strings"
 	"testing"
 
@@ -72,5 +73,77 @@ func TestNotesGoWithEitherAccount(t *testing.T) {
 	a.do(c, "DELETE", "/me", nil, http.StatusNoContent, nil)
 	if n := a.count("learner_notes"); n != 0 {
 		t.Errorf("%d notes left, want none", n)
+	}
+}
+
+func TestCoachListsTheirLearners(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	later, next, done, noted := a.newLearner("Later 100%"), a.newLearner("Next"), a.newLearner("Done"), a.newLearner("Noted")
+	list := func(u *user, query string) (names []string, items []learner.Listed) {
+		t.Helper()
+		var got struct {
+			Items []learner.Listed
+			Total int
+		}
+		a.do(u, "GET", "/me/learners"+query, nil, http.StatusOK, &got)
+		for _, l := range got.Items {
+			names = append(names, l.Name)
+		}
+		if query == "" && got.Total != len(got.Items) {
+			t.Errorf("total = %d, want %d", got.Total, len(got.Items))
+		}
+		return names, got.Items
+	}
+
+	slots := a.slots(c)
+	a.book(later, c, slots[2])
+	a.book(next, c, slots[1])
+	past := a.book(done, c, slots[0])
+	off := a.book(noted, c, slots[3])
+	a.do(noted, "POST", "/bookings/"+off.ID+"/cancel", nil, http.StatusOK, nil)
+	if _, err := a.pool.Exec(context.Background(), `UPDATE bookings
+		SET starts_at = now() - interval '2 hours', ends_at = now() - interval '1 hour' WHERE id = $1`, past.ID); err != nil {
+		t.Fatal(err)
+	}
+
+	// Someone who only cancelled isn't one, until there is a note about them.
+	if names, _ := list(c, ""); !slices.Equal(names, []string{"Next", "Later 100%", "Done"}) {
+		t.Fatalf("learners = %q", names)
+	}
+	a.do(c, "PUT", "/me/learners/"+off.ThreadID+"/note", obj{"text": "Beginner"}, http.StatusOK, nil)
+	names, items := list(c, "")
+	if !slices.Equal(names, []string{"Next", "Later 100%", "Done", "Noted"}) {
+		t.Fatalf("learners = %q", names)
+	}
+	if l := items[0]; l.NextSessionAtEpochMs == nil || l.SessionsDone != 0 || l.UnpaidSessions != 0 || l.LastSessionAtEpochMs != nil {
+		t.Errorf("next = %+v", l)
+	}
+	if l := items[2]; l.ThreadID != past.ThreadID || l.NextSessionAtEpochMs != nil || l.SessionsDone != 1 || l.UnpaidSessions != 1 || l.LastSessionAtEpochMs == nil {
+		t.Errorf("done = %+v", l)
+	}
+	if l := items[3]; l.Note != "Beginner" || l.SessionsDone != 0 || l.NextSessionAtEpochMs != nil {
+		t.Errorf("noted = %+v", l)
+	}
+
+	a.do(c, "PUT", "/bookings/"+past.ID+"/paid", obj{"paid": true}, http.StatusOK, nil)
+	if _, items := list(c, "?q=DON"); len(items) != 1 || items[0].UnpaidSessions != 0 {
+		t.Errorf("paid = %+v", items)
+	}
+	// Not a wildcard.
+	if names, _ := list(c, "?q=%25"); !slices.Equal(names, []string{"Later 100%"}) {
+		t.Errorf("with a percent sign = %q", names)
+	}
+	if names, _ := list(c, "?limit=1&offset=1"); !slices.Equal(names, []string{"Later 100%"}) {
+		t.Errorf("second page = %q", names)
+	}
+	for _, u := range []*user{next, a.newCoach()} {
+		if names, _ := list(u, ""); len(names) != 0 {
+			t.Errorf("someone else sees %q", names)
+		}
+	}
+	a.do(done, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	if _, items := list(c, "?q=deleted"); len(items) != 1 || !items[0].AccountDeleted {
+		t.Errorf("deleted = %+v", items)
 	}
 }

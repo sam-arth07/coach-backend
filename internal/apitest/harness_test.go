@@ -166,7 +166,7 @@ func newAPI(t *testing.T) *api {
 		review.NewHandler(reviewRepo, authRepo),
 		messaging.NewHandler(messagingRepo, authRepo, photoRefs, bookingRepo),
 		booking.NewHandler(bookingRepo, authRepo, photoRefs),
-		learner.NewHandler(learnerRepo, authRepo),
+		learner.NewHandler(learnerRepo, authRepo, photoRefs),
 		notification.NewHandler(pushService, authRepo),
 	)}
 }

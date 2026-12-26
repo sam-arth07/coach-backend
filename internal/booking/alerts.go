@@ -84,10 +84,13 @@ func (r *Repository) setAlert(ctx context.Context, learnerID, coachID uuid.UUID,
 	if !on {
 		return wrap("delete free time alert", r.q.DeleteFreeTimeAlert(ctx, sqlcgen.DeleteFreeTimeAlertParams{CoacheeUserID: learnerID, CoachUserID: coachID}))
 	}
-	if _, err := r.q.GetBookableCoach(ctx, coachID); errors.Is(err, pgx.ErrNoRows) {
-		return apierror.NotFound("coach not found")
-	} else if err != nil {
+	coach, err := r.q.GetBookableCoach(ctx, coachID)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
 		return fmt.Errorf("get coach: %w", err)
+	}
+	// The profile of a deleted account stays, without these.
+	if err != nil || coach.DeliveryMode == nil || coach.PricePerSession == nil {
+		return apierror.NotFound("coach not found")
 	}
 	return wrap("add free time alert", r.q.AddFreeTimeAlert(ctx, sqlcgen.AddFreeTimeAlertParams{CoacheeUserID: learnerID, CoachUserID: coachID}))
 }

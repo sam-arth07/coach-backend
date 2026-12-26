@@ -12,6 +12,31 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const countLearners = `-- name: CountLearners :one
+SELECT count(*)
+FROM threads t
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+WHERE t.coach_user_id = $1
+  AND strpos(lower(COALESCE(cop.name, '')), lower($2::text)) > 0
+  AND (EXISTS (SELECT 1 FROM bookings b WHERE b.coach_user_id = t.coach_user_id
+               AND b.coachee_user_id = t.coachee_user_id AND b.status = 'CONFIRMED')
+       OR EXISTS (SELECT 1 FROM learner_notes n WHERE n.coach_user_id = t.coach_user_id
+                  AND n.coachee_user_id = t.coachee_user_id))
+`
+
+type CountLearnersParams struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	NamePart    string    `json:"name_part"`
+}
+
+// How many ListLearners has on all pages.
+func (q *Queries) CountLearners(ctx context.Context, arg CountLearnersParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countLearners, arg.CoachUserID, arg.NamePart)
+	var count int64
+	err := row.Scan(&count)
+	return count, err
+}
+
 const deleteLearnerNote = `-- name: DeleteLearnerNote :exec
 DELETE FROM learner_notes WHERE coach_user_id = $1 AND coachee_user_id = $2
 `
@@ -73,6 +98,85 @@ func (q *Queries) GetLearner(ctx context.Context, arg GetLearnerParams) (GetLear
 		&i.LastSessionAt,
 	)
 	return i, err
+}
+
+const listLearners = `-- name: ListLearners :many
+SELECT t.id AS thread_id, COALESCE(cop.name, '')::text AS name, cop.photo_ref,
+       (u.deleted_at IS NOT NULL)::boolean AS account_deleted, COALESCE(n.text, '')::text AS note,
+       s.sessions_done, s.unpaid_sessions, s.last_session_at, s.next_session_at
+FROM threads t
+JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+LEFT JOIN learner_notes n ON n.coach_user_id = t.coach_user_id AND n.coachee_user_id = t.coachee_user_id
+CROSS JOIN LATERAL (
+    SELECT count(*) AS sessions,
+           count(*) FILTER (WHERE b.ends_at <= now()) AS sessions_done,
+           count(*) FILTER (WHERE b.ends_at <= now() AND b.paid_at IS NULL) AS unpaid_sessions,
+           (max(b.starts_at) FILTER (WHERE b.ends_at <= now()))::timestamptz AS last_session_at,
+           (min(b.starts_at) FILTER (WHERE b.ends_at > now()))::timestamptz AS next_session_at
+    FROM bookings b
+    WHERE b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id AND b.status = 'CONFIRMED'
+) s
+WHERE t.coach_user_id = $1 AND (s.sessions > 0 OR n.text IS NOT NULL)
+  AND strpos(lower(COALESCE(cop.name, '')), lower($2::text)) > 0
+ORDER BY s.next_session_at NULLS LAST, s.last_session_at DESC NULLS LAST, t.id
+LIMIT $4 OFFSET $3
+`
+
+type ListLearnersParams struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	NamePart    string    `json:"name_part"`
+	OffsetCount int32     `json:"offset_count"`
+	LimitCount  int32     `json:"limit_count"`
+}
+
+type ListLearnersRow struct {
+	ThreadID       uuid.UUID          `json:"thread_id"`
+	Name           string             `json:"name"`
+	PhotoRef       *string            `json:"photo_ref"`
+	AccountDeleted bool               `json:"account_deleted"`
+	Note           string             `json:"note"`
+	SessionsDone   int64              `json:"sessions_done"`
+	UnpaidSessions int64              `json:"unpaid_sessions"`
+	LastSessionAt  pgtype.Timestamptz `json:"last_session_at"`
+	NextSessionAt  pgtype.Timestamptz `json:"next_session_at"`
+}
+
+// Everyone who booked this coach, or whom the coach has a note about. Whoever
+// comes next is first, then those without a session ahead, last seen first.
+func (q *Queries) ListLearners(ctx context.Context, arg ListLearnersParams) ([]ListLearnersRow, error) {
+	rows, err := q.db.Query(ctx, listLearners,
+		arg.CoachUserID,
+		arg.NamePart,
+		arg.OffsetCount,
+		arg.LimitCount,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLearnersRow
+	for rows.Next() {
+		var i ListLearnersRow
+		if err := rows.Scan(
+			&i.ThreadID,
+			&i.Name,
+			&i.PhotoRef,
+			&i.AccountDeleted,
+			&i.Note,
+			&i.SessionsDone,
+			&i.UnpaidSessions,
+			&i.LastSessionAt,
+			&i.NextSessionAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const saveLearnerNote = `-- name: SaveLearnerNote :exec

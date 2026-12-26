@@ -33,6 +33,8 @@ type Querier interface {
 	CountBookingsAsCoachee(ctx context.Context, arg CountBookingsAsCoacheeParams) (int64, error)
 	CountCoaches(ctx context.Context, categoryID *string) (int64, error)
 	CountEarlierSummaries(ctx context.Context, bookingID uuid.UUID) (int64, error)
+	// How many ListLearners has on all pages.
+	CountLearners(ctx context.Context, arg CountLearnersParams) (int64, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
@@ -194,6 +196,9 @@ type Querier interface {
 	// Curated list, no pagination per spec — capped to a sane ceiling so an
 	// unbounded editorial list can't blow up the response.
 	ListFeaturedCoaches(ctx context.Context) ([]ListFeaturedCoachesRow, error)
+	// Everyone who booked this coach, or whom the coach has a note about. Whoever
+	// comes next is first, then those without a session ahead, last seen first.
+	ListLearners(ctx context.Context, arg ListLearnersParams) ([]ListLearnersRow, error)
 	// Child-collection batch fetches, keyed by coach_user_id = ANY(...). Used both
 	// for list endpoints (many coach ids at once, N+1-avoiding) and single-coach
 	// lookups (a one-element slice) — same query either way.
