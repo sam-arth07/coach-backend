@@ -97,6 +97,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - `seenUntilEpochMs` on a thread says up to which message the other side has seen it. Fetching the messages is what marks them as seen.
 - What a coach knows about a learner (`/me/learners/{threadId}`, `internal/learner`): sessions so far and the coach's own
   note. Nobody else can read the note, the learner included, and it goes when either account is deleted.
+  It comes with the `goal` from the learner's profile, which the coaches they have a conversation with can read.
   `GET /me/learners` lists everyone who booked the coach or whom they have a note about, with the next session and how many are unpaid.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach
   stays in it with `acceptingRequests` false.

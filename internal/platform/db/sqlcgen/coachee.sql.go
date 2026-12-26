@@ -14,7 +14,7 @@ import (
 const eraseCoacheeProfile = `-- name: EraseCoacheeProfile :exec
 INSERT INTO coachee_profiles (user_id, name) VALUES ($1, 'Deleted account')
 ON CONFLICT (user_id) DO UPDATE
-SET name = EXCLUDED.name, photo_ref = NULL, location = '', updated_at = now()
+SET name = EXCLUDED.name, photo_ref = NULL, location = '', goal = '', updated_at = now()
 `
 
 // The row stays: conversations, sessions and reviews show its name.
@@ -25,7 +25,7 @@ func (q *Queries) EraseCoacheeProfile(ctx context.Context, userID uuid.UUID) err
 }
 
 const getCoacheeProfile = `-- name: GetCoacheeProfile :one
-SELECT user_id, name, photo_ref, location, created_at, updated_at FROM coachee_profiles WHERE user_id = $1
+SELECT user_id, name, photo_ref, location, created_at, updated_at, goal FROM coachee_profiles WHERE user_id = $1
 `
 
 func (q *Queries) GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (CoacheeProfile, error) {
@@ -38,19 +38,21 @@ func (q *Queries) GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (Coac
 		&i.Location,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Goal,
 	)
 	return i, err
 }
 
 const upsertCoacheeProfile = `-- name: UpsertCoacheeProfile :one
-INSERT INTO coachee_profiles (user_id, name, photo_ref, location)
-VALUES ($1, $2, $3, $4)
+INSERT INTO coachee_profiles (user_id, name, photo_ref, location, goal)
+VALUES ($1, $2, $3, $4, COALESCE($5::text, ''))
 ON CONFLICT (user_id) DO UPDATE SET
     name = EXCLUDED.name,
     photo_ref = EXCLUDED.photo_ref,
     location = EXCLUDED.location,
+    goal = COALESCE($5::text, coachee_profiles.goal),
     updated_at = now()
-RETURNING user_id, name, photo_ref, location, created_at, updated_at
+RETURNING user_id, name, photo_ref, location, created_at, updated_at, goal
 `
 
 type UpsertCoacheeProfileParams struct {
@@ -58,14 +60,17 @@ type UpsertCoacheeProfileParams struct {
 	Name     string    `json:"name"`
 	PhotoRef *string   `json:"photo_ref"`
 	Location string    `json:"location"`
+	Goal     *string   `json:"goal"`
 }
 
+// Without a goal the one there is stays.
 func (q *Queries) UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error) {
 	row := q.db.QueryRow(ctx, upsertCoacheeProfile,
 		arg.UserID,
 		arg.Name,
 		arg.PhotoRef,
 		arg.Location,
+		arg.Goal,
 	)
 	var i CoacheeProfile
 	err := row.Scan(
@@ -75,6 +80,7 @@ func (q *Queries) UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheePro
 		&i.Location,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.Goal,
 	)
 	return i, err
 }

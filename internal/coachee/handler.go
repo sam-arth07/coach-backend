@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -14,6 +16,9 @@ import (
 	"coach-backend/internal/platform/db/sqlcgen"
 	"coach-backend/internal/platform/storage"
 )
+
+// maxGoalLen bounds a goal, in characters.
+const maxGoalLen = 300
 
 // profileRepository is the subset of *Repository the handler depends on.
 // Declared here (not as a method on *Repository) so tests can substitute a
@@ -40,6 +45,8 @@ type CoacheeProfile struct {
 	Name     string  `json:"name"`
 	PhotoRef *string `json:"photoRef"`
 	Location string  `json:"location"`
+	// Goal is what they want to achieve. The coaches they have a conversation with see it too.
+	Goal string `json:"goal"`
 }
 
 func (h *Handler) getProfile(w http.ResponseWriter, r *http.Request) {
@@ -82,6 +89,8 @@ type putProfileRequest struct {
 	Name     string  `json:"name"`
 	PhotoRef *string `json:"photoRef"`
 	Location string  `json:"location"`
+	// Goal is left as it is when missing, because older apps don't send it.
+	Goal *string `json:"goal"`
 }
 
 func (h *Handler) putProfile(w http.ResponseWriter, r *http.Request) {
@@ -114,11 +123,19 @@ func (h *Handler) saveProfile(ctx context.Context, u auth.User, req putProfileRe
 	if err != nil {
 		return CoacheeProfile{}, err
 	}
+	if req.Goal != nil {
+		goal := strings.TrimSpace(*req.Goal)
+		if utf8.RuneCountInString(goal) > maxGoalLen {
+			return CoacheeProfile{}, apierror.Validation("the goal is too long")
+		}
+		req.Goal = &goal
+	}
 	row, err := h.repo.UpsertProfile(ctx, sqlcgen.UpsertCoacheeProfileParams{
 		UserID:   u.ID,
 		Name:     req.Name,
 		PhotoRef: photoKey,
 		Location: req.Location,
+		Goal:     req.Goal,
 	})
 	if err != nil {
 		return CoacheeProfile{}, err
@@ -127,7 +144,7 @@ func (h *Handler) saveProfile(ctx context.Context, u auth.User, req putProfileRe
 }
 
 func (h *Handler) toDTO(row sqlcgen.CoacheeProfile) CoacheeProfile {
-	return CoacheeProfile{Name: row.Name, PhotoRef: h.refs.OptionalURL(row.PhotoRef), Location: row.Location}
+	return CoacheeProfile{Name: row.Name, PhotoRef: h.refs.OptionalURL(row.PhotoRef), Location: row.Location, Goal: row.Goal}
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

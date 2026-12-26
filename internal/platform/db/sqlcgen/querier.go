@@ -285,6 +285,7 @@ type Querier interface {
 	// unlists the coach, so a client that doesn't know the field must not clear it.
 	// verification_status and is_featured are absent on purpose: they're admin-set.
 	UpsertCoachProfile(ctx context.Context, arg UpsertCoachProfileParams) (UpsertCoachProfileRow, error)
+	// Without a goal the one there is stays.
 	UpsertCoacheeProfile(ctx context.Context, arg UpsertCoacheeProfileParams) (CoacheeProfile, error)
 	UpsertResponsivenessStat(ctx context.Context, arg UpsertResponsivenessStatParams) error
 	// One review per coachee per coach: submitting again edits the existing one.

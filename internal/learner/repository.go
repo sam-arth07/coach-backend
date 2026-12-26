@@ -28,6 +28,8 @@ type Learner struct {
 	// LastSessionAtEpochMs is null before the first session took place.
 	LastSessionAtEpochMs *int64 `json:"lastSessionAtEpochMs"`
 	Note                 string `json:"note"`
+	// Goal is what the learner wrote in their profile, "" if nothing.
+	Goal string `json:"goal"`
 }
 
 type Repository struct {
@@ -59,7 +61,7 @@ func (r *Repository) get(ctx context.Context, coachID, threadID uuid.UUID) (sqlc
 }
 
 func toLearner(row sqlcgen.GetLearnerRow) Learner {
-	return Learner{SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note}
+	return Learner{SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note, Goal: row.Goal}
 }
 
 // SaveNote replaces the coach's note about a learner. One written while the

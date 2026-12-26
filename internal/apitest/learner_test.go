@@ -7,6 +7,7 @@ import (
 	"strings"
 	"testing"
 
+	"coach-backend/internal/coachee"
 	"coach-backend/internal/learner"
 )
 
@@ -145,5 +146,38 @@ func TestCoachListsTheirLearners(t *testing.T) {
 	a.do(done, "DELETE", "/me", nil, http.StatusNoContent, nil)
 	if _, items := list(c, "?q=deleted"); len(items) != 1 || !items[0].AccountDeleted {
 		t.Errorf("deleted = %+v", items)
+	}
+}
+
+func TestCoachReadsTheGoalOfTheirLearner(t *testing.T) {
+	a := newAPI(t)
+	c, ravi := a.newBookableCoach(), a.newLearner("Ravi")
+	thread := a.book(ravi, c, a.slots(c)[0]).ThreadID
+	if l := a.learnerOf(c, thread); l.Goal != "" {
+		t.Fatalf("goal = %q before there is one", l.Goal)
+	}
+	save := func(body obj, status int) (p coachee.CoacheeProfile) {
+		body["name"], body["location"] = "Ravi", "Delhi"
+		a.do(ravi, "PUT", "/me/coachee-profile", body, status, &p)
+		return p
+	}
+	if p := save(obj{"goal": " Run 10 km by June "}, http.StatusOK); p.Goal != "Run 10 km by June" {
+		t.Fatalf("saved goal = %q", p.Goal)
+	}
+	save(obj{"goal": strings.Repeat("é", 300) + "x"}, http.StatusUnprocessableEntity)
+	// An app that doesn't know about goals keeps it.
+	save(obj{}, http.StatusOK)
+	if l := a.learnerOf(c, thread); l.Goal != "Run 10 km by June" {
+		t.Errorf("the coach reads %q", l.Goal)
+	}
+	a.do(c, "PUT", "/me/learners/"+thread+"/note", obj{"text": "x"}, http.StatusOK, nil)
+	if p := save(obj{"goal": ""}, http.StatusOK); p.Goal != "" {
+		t.Errorf("goal = %q after it was removed", p.Goal)
+	}
+
+	save(obj{"goal": "Run 10 km by June"}, http.StatusOK)
+	a.do(ravi, "DELETE", "/me", nil, http.StatusNoContent, nil)
+	if l := a.learnerOf(c, thread); l.Goal != "" {
+		t.Errorf("goal = %q after the account was deleted", l.Goal)
 	}
 }

@@ -1,15 +1,16 @@
 -- name: GetLearner :one
 -- The learner of a conversation as its coach sees them. No row for anyone else.
-SELECT t.coachee_user_id, COALESCE(n.text, '')::text AS note,
+SELECT t.coachee_user_id, COALESCE(n.text, '')::text AS note, COALESCE(cop.goal, '')::text AS goal,
        (u.deleted_at IS NOT NULL)::boolean AS account_deleted,
        COUNT(b.id) AS sessions_done, MAX(b.starts_at)::timestamptz AS last_session_at
 FROM threads t
 JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 LEFT JOIN learner_notes n ON n.coach_user_id = t.coach_user_id AND n.coachee_user_id = t.coachee_user_id
 LEFT JOIN bookings b ON b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id
     AND b.status = 'CONFIRMED' AND b.ends_at <= now()
 WHERE t.id = sqlc.arg('thread_id') AND t.coach_user_id = sqlc.arg('coach_user_id')
-GROUP BY t.id, u.id, n.text;
+GROUP BY t.id, u.id, n.text, cop.goal;
 
 -- name: SaveLearnerNote :exec
 INSERT INTO learner_notes (coach_user_id, coachee_user_id, text)

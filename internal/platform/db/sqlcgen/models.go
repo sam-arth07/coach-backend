@@ -129,6 +129,7 @@ type CoacheeProfile struct {
 	Location  string             `json:"location"`
 	CreatedAt pgtype.Timestamptz `json:"created_at"`
 	UpdatedAt pgtype.Timestamptz `json:"updated_at"`
+	Goal      string             `json:"goal"`
 }
 
 type CoachesMedium struct {
