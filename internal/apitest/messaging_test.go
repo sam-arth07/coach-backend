@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"net/http"
+	"net/url"
+	"reflect"
 	"slices"
 	"sync"
 	"testing"
@@ -331,4 +333,66 @@ func TestSentPhotosGoWithTheAccount(t *testing.T) {
 		t.Errorf("coach's photo message = %+v, want the photo %s", last[1], mine)
 	}
 	a.do(nil, "GET", theirs, nil, http.StatusNotFound, nil)
+}
+
+func TestFindsAThreadByTheOtherPersonsName(t *testing.T) {
+	a := newAPI(t)
+	c := a.newCoach()
+	meera, ravi := a.newLearner("Meera 100%"), a.newLearner("Ravi")
+	meeras, ravis := a.newThread(meera, c), a.newThread(ravi, c)
+	find := func(u *user, as, query string) (ids []string, total int) {
+		t.Helper()
+		var p page[messaging.QueryThread]
+		a.do(u, "GET", "/me/threads?as="+as+query, nil, http.StatusOK, &p)
+		for _, th := range p.Items {
+			ids = append(ids, th.ID)
+		}
+		return ids, p.Total
+	}
+
+	for query, want := range map[string][]string{
+		"":              {ravis.ID, meeras.ID},
+		"&q=%20MEER%20": {meeras.ID},
+		"&q=0%25":       {meeras.ID},
+		"&q=%25a":       nil,
+		"&q=a&limit=1":  {ravis.ID},
+		"&q=nobody":     nil,
+	} {
+		ids, total := find(c, "coach", query)
+		if !slices.Equal(ids, want) {
+			t.Errorf("%q found %v, want %v", query, ids, want)
+		}
+		if query == "&q=a&limit=1" && total != 2 {
+			t.Errorf("total = %d, want 2", total)
+		}
+	}
+
+	// A learner looks for the coach, not for themselves.
+	coachName := a.threads(meera, "coachee")[0].CoachName
+	if ids, _ := find(meera, "coachee", "&q="+url.QueryEscape(coachName)); !slices.Equal(ids, []string{meeras.ID}) {
+		t.Errorf("by the coach's name: %v", ids)
+	}
+	if ids, _ := find(meera, "coachee", "&q=Meera"); len(ids) > 0 {
+		t.Errorf("by their own name: %v", ids)
+	}
+}
+
+func TestGetsOneThreadWithoutReadingIt(t *testing.T) {
+	a := newAPI(t)
+	c, asha, stranger := a.newCoach(), a.newLearner("Asha"), a.newLearner("Ravi")
+	id := a.newThread(asha, c).ID
+
+	var got messaging.QueryThread
+	for range 2 {
+		a.do(c, "GET", "/threads/"+id, nil, http.StatusOK, &got)
+		if !reflect.DeepEqual(got, a.threads(c, "coach")[0]) || !got.Unread {
+			t.Fatalf("thread = %+v", got)
+		}
+	}
+	a.do(asha, "GET", "/threads/"+id, nil, http.StatusOK, &got)
+	if got.ID != id || got.Unread {
+		t.Errorf("the learner's = %+v", got)
+	}
+	a.do(stranger, "GET", "/threads/"+id, nil, http.StatusForbidden, nil)
+	a.do(c, "GET", "/threads/"+uuid.NewString(), nil, http.StatusNotFound, nil)
 }

@@ -35,22 +35,40 @@ func (q *Queries) CoachProfileExistsForThread(ctx context.Context, userID uuid.U
 }
 
 const countThreadsAsCoach = `-- name: CountThreadsAsCoach :one
-SELECT count(*) FROM threads WHERE coach_user_id = $1
+SELECT count(*)
+FROM threads t
+LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
+WHERE t.coach_user_id = $1
+  AND strpos(lower(COALESCE(cop.name, '')), lower($2::text)) > 0
 `
 
-func (q *Queries) CountThreadsAsCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countThreadsAsCoach, coachUserID)
+type CountThreadsAsCoachParams struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	NamePart    string    `json:"name_part"`
+}
+
+func (q *Queries) CountThreadsAsCoach(ctx context.Context, arg CountThreadsAsCoachParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countThreadsAsCoach, arg.CoachUserID, arg.NamePart)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
 }
 
 const countThreadsAsCoachee = `-- name: CountThreadsAsCoachee :one
-SELECT count(*) FROM threads WHERE coachee_user_id = $1
+SELECT count(*)
+FROM threads t
+JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
+WHERE t.coachee_user_id = $1
+  AND strpos(lower(COALESCE(cp.name, '')), lower($2::text)) > 0
 `
 
-func (q *Queries) CountThreadsAsCoachee(ctx context.Context, coacheeUserID uuid.UUID) (int64, error) {
-	row := q.db.QueryRow(ctx, countThreadsAsCoachee, coacheeUserID)
+type CountThreadsAsCoacheeParams struct {
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	NamePart      string    `json:"name_part"`
+}
+
+func (q *Queries) CountThreadsAsCoachee(ctx context.Context, arg CountThreadsAsCoacheeParams) (int64, error) {
+	row := q.db.QueryRow(ctx, countThreadsAsCoachee, arg.CoacheeUserID, arg.NamePart)
 	var count int64
 	err := row.Scan(&count)
 	return count, err
@@ -378,14 +396,16 @@ JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coach_user_id = $1
+  AND strpos(lower(COALESCE(cop.name, '')), lower($2::text)) > 0
 ORDER BY t.last_message_at DESC, t.id
-LIMIT $2 OFFSET $3
+LIMIT $4 OFFSET $3
 `
 
 type ListThreadsAsCoachParams struct {
 	CoachUserID uuid.UUID `json:"coach_user_id"`
-	Limit       int32     `json:"limit"`
-	Offset      int32     `json:"offset"`
+	NamePart    string    `json:"name_part"`
+	OffsetCount int32     `json:"offset_count"`
+	LimitCount  int32     `json:"limit_count"`
 }
 
 type ListThreadsAsCoachRow struct {
@@ -403,8 +423,14 @@ type ListThreadsAsCoachRow struct {
 	AccountDeleted     bool               `json:"account_deleted"`
 }
 
+// The name is that of the other person.
 func (q *Queries) ListThreadsAsCoach(ctx context.Context, arg ListThreadsAsCoachParams) ([]ListThreadsAsCoachRow, error) {
-	rows, err := q.db.Query(ctx, listThreadsAsCoach, arg.CoachUserID, arg.Limit, arg.Offset)
+	rows, err := q.db.Query(ctx, listThreadsAsCoach,
+		arg.CoachUserID,
+		arg.NamePart,
+		arg.OffsetCount,
+		arg.LimitCount,
+	)
 	if err != nil {
 		return nil, err
 	}
@@ -449,14 +475,16 @@ JOIN users coachee ON coachee.id = t.coachee_user_id
 JOIN coach_profiles cp ON cp.user_id = t.coach_user_id
 LEFT JOIN coachee_profiles cop ON cop.user_id = t.coachee_user_id
 WHERE t.coachee_user_id = $1
+  AND strpos(lower(COALESCE(cp.name, '')), lower($2::text)) > 0
 ORDER BY t.last_message_at DESC, t.id
-LIMIT $2 OFFSET $3
+LIMIT $4 OFFSET $3
 `
 
 type ListThreadsAsCoacheeParams struct {
 	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
-	Limit         int32     `json:"limit"`
-	Offset        int32     `json:"offset"`
+	NamePart      string    `json:"name_part"`
+	OffsetCount   int32     `json:"offset_count"`
+	LimitCount    int32     `json:"limit_count"`
 }
 
 type ListThreadsAsCoacheeRow struct {
@@ -475,7 +503,12 @@ type ListThreadsAsCoacheeRow struct {
 }
 
 func (q *Queries) ListThreadsAsCoachee(ctx context.Context, arg ListThreadsAsCoacheeParams) ([]ListThreadsAsCoacheeRow, error) {
-	rows, err := q.db.Query(ctx, listThreadsAsCoachee, arg.CoacheeUserID, arg.Limit, arg.Offset)
+	rows, err := q.db.Query(ctx, listThreadsAsCoachee,
+		arg.CoacheeUserID,
+		arg.NamePart,
+		arg.OffsetCount,
+		arg.LimitCount,
+	)
 	if err != nil {
 		return nil, err
 	}

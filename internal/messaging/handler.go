@@ -97,7 +97,8 @@ func writeJSON(w http.ResponseWriter, status int, body any) {
 	_ = json.NewEncoder(w).Encode(body)
 }
 
-// listThreads handles GET /me/threads?as=coach|coachee&limit=&offset=.
+// listThreads handles GET /me/threads?as=coach|coachee&q=&limit=&offset=.
+// q is a part of the other person's name.
 func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 	u, ok := auth.UserFromContext(r.Context())
 	if !ok {
@@ -126,6 +127,7 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 	}
 
 	limit, offset := pagination(r)
+	namePart := strings.TrimSpace(r.URL.Query().Get("q"))
 
 	var (
 		rows  []ThreadWithNames
@@ -134,9 +136,9 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 	)
 	asCoach := as == "coach"
 	if asCoach {
-		rows, total, err = h.repo.ListThreadsAsCoach(r.Context(), u.ID, limit, offset)
+		rows, total, err = h.repo.ListThreadsAsCoach(r.Context(), u.ID, namePart, limit, offset)
 	} else {
-		rows, total, err = h.repo.ListThreadsAsCoachee(r.Context(), u.ID, limit, offset)
+		rows, total, err = h.repo.ListThreadsAsCoachee(r.Context(), u.ID, namePart, limit, offset)
 	}
 	if err != nil {
 		apierror.Write(w, r, err)
@@ -148,6 +150,33 @@ func (h *Handler) listThreads(w http.ResponseWriter, r *http.Request) {
 		items[i] = toQueryThread(row, asCoach)
 	}
 	writeJSON(w, http.StatusOK, listResponse[QueryThread]{Items: items, Total: total})
+}
+
+// getThread handles GET /threads/{id}, for opening a chat that is too far down
+// the caller's list to be on the page they have. Unlike fetching its messages,
+// this doesn't mark it as read.
+func (h *Handler) getThread(w http.ResponseWriter, r *http.Request) {
+	u, ok := auth.UserFromContext(r.Context())
+	if !ok {
+		apierror.Write(w, r, apierror.ErrUnauthorized)
+		return
+	}
+	threadID, err := parseThreadID(r)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	thread, err := h.repo.GetThreadWithNames(r.Context(), threadID)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	isCoach, isParticipant := participantRole(u.ID, thread.CoachUserID, thread.CoacheeUserID)
+	if !isParticipant {
+		apierror.Write(w, r, apierror.ErrForbidden)
+		return
+	}
+	writeJSON(w, http.StatusOK, toQueryThread(thread, isCoach))
 }
 
 // threadStats handles GET /me/threads/stats. Coaches only: it's the summary on

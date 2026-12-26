@@ -41,6 +41,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   `GET /coaches/{id}` still works, with `acceptingRequests` false. The check is in messaging's
   `addCoacheeMessage`, so any new way to start a conversation gets it too.
 - `POST /threads` on an existing pair **appends** the message (200). It used to drop it.
+- `GET /me/threads?q=` finds conversations by the other person's name, and `GET /threads/{id}` gets one without marking it as
+  read. The app needs both because its inbox only holds the newest 100.
 - An open chat polls `GET /threads/{id}/messages?after=<id>`, with the last id a *GET* returned. The id
   from the client's own POST would step over a reply that crossed with it. It is only safe because
   messages in a thread commit in `messages.seq` order, so every write goes through messaging's
