@@ -406,11 +406,16 @@ func (r *Repository) SuggestionText(ctx context.Context, coachID uuid.UUID, star
 	if err != nil {
 		return "", err
 	}
-	if startsAt.UnixMilli()%suggestionStep.Milliseconds() != 0 {
-		return "", apierror.Validation("suggest a time on a full five minutes")
-	}
-	if s == nil || !s.canSuggest(startsAt) {
+	if s == nil {
 		return "", errSlotTaken
+	}
+	if !slices.ContainsFunc(s.slots, startsAt.Equal) {
+		if startsAt.UnixMilli()%suggestionStep.Milliseconds() != 0 {
+			return "", apierror.Validation("suggest a time on a full five minutes")
+		}
+		if !s.canSuggest(startsAt) {
+			return "", errSlotTaken
+		}
 	}
 	return "How about " + sessionTime(startsAt, s.loc) + "?", nil
 }

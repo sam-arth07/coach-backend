@@ -905,6 +905,9 @@ const listSuggestedTimes = `-- name: ListSuggestedTimes :many
 SELECT DISTINCT m.suggested_starts_at::timestamptz AS starts_at
 FROM threads t JOIN messages m ON m.thread_id = t.id
 WHERE t.coach_user_id = $1 AND t.coachee_user_id = $2 AND m.sender_is_coach AND m.suggested_starts_at > $3::timestamptz
+  AND NOT EXISTS (SELECT 1 FROM bookings b
+                  WHERE b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id
+                    AND b.starts_at = m.suggested_starts_at AND b.cancelled_by_coach AND b.updated_at > m.sent_at)
 ORDER BY starts_at
 `
 
@@ -914,7 +917,8 @@ type ListSuggestedTimesParams struct {
 	FromTime      pgtype.Timestamptz `json:"from_time"`
 }
 
-// What the coach suggested to this learner in their chat. internal/messaging owns the tables.
+// What the coach suggested to this learner in their chat, unless they cancelled a session at that time since.
+// internal/messaging owns the tables.
 func (q *Queries) ListSuggestedTimes(ctx context.Context, arg ListSuggestedTimesParams) ([]pgtype.Timestamptz, error) {
 	rows, err := q.db.Query(ctx, listSuggestedTimes, arg.CoachUserID, arg.CoacheeUserID, arg.FromTime)
 	if err != nil {

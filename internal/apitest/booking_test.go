@@ -760,6 +760,19 @@ func TestCoachSuggestsATimeOutsideTheirHours(t *testing.T) {
 	if got := suggested(learner); len(got) != 0 {
 		t.Errorf("suggested once it is booked = %v", got)
 	}
+
+	// A coach who cancels it can't make it, until they suggest it again.
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested once the coach cancelled = %v", got)
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+	again := a.book(learner, c, startsAt)
+	a.do(learner, "POST", "/bookings/"+again.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := suggested(learner); !slices.Equal(got, []int64{startsAt}) {
+		t.Errorf("suggested once the learner cancelled = %v", got)
+	}
 }
 
 func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
