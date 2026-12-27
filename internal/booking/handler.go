@@ -125,9 +125,18 @@ func (h *Handler) getLaterSlots(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, slots, err)
 }
 
-// getNextFree handles GET /coaches/next-free, for the lists of coaches. Public like those.
+// getNextFree handles GET /coaches/next-free?timeZone=, for the lists of coaches. Public
+// like those. Without the time zone, which older apps leave out, there is no freeAt.
 func (h *Handler) getNextFree(w http.ResponseWriter, r *http.Request) {
-	times, err := h.repo.NextFreeTimes(r.Context())
+	var loc *time.Location
+	if name := r.URL.Query().Get("timeZone"); name != "" {
+		if err := validateTimeZone(name); err != nil {
+			apierror.Write(w, r, err)
+			return
+		}
+		loc, _ = time.LoadLocation(name)
+	}
+	times, err := h.repo.NextFreeTimes(r.Context(), loc)
 	respond(w, r, http.StatusOK, times, err)
 }
 

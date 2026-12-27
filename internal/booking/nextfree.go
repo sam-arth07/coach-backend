@@ -3,6 +3,7 @@ package booking
 import (
 	"context"
 	"fmt"
+	"slices"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,11 +15,41 @@ import (
 type NextFree struct {
 	CoachID         string `json:"coachId"`
 	StartsAtEpochMs int64  `json:"startsAtEpochMs"`
+	// FreeAt are the parts of the week in which the coach has a free time, like
+	// "WEEKDAY_EVENING". Only for a request that names a time zone.
+	FreeAt []string `json:"freeAt,omitempty"`
+}
+
+// partOfWeek is when t is for someone who fits sessions around their work.
+func partOfWeek(t time.Time) string {
+	day := "WEEKDAY"
+	if t.Weekday() == time.Saturday || t.Weekday() == time.Sunday {
+		day = "WEEKEND"
+	}
+	switch {
+	case t.Hour() < 12:
+		return day + "_MORNING"
+	case t.Hour() < 17:
+		return day + "_AFTERNOON"
+	default:
+		return day + "_EVENING"
+	}
+}
+
+func partsOfWeek(slots []time.Time, loc *time.Location) []string {
+	var parts []string
+	for _, slot := range slots {
+		if part := partOfWeek(slot.In(loc)); !slices.Contains(parts, part) {
+			parts = append(parts, part)
+		}
+	}
+	return parts
 }
 
 // NextFreeTimes lists the first free time of every coach who is in the lists and
-// has one. It reads the hours of all of them at once, not coach by coach.
-func (r *Repository) NextFreeTimes(ctx context.Context) ([]NextFree, error) {
+// has one. It reads the hours of all of them at once, not coach by coach. The parts
+// of the week are in the zone of whoever asks, and left out if that is nil.
+func (r *Repository) NextFreeTimes(ctx context.Context, askedFrom *time.Location) ([]NextFree, error) {
 	coaches, err := r.q.ListBookableCoaches(ctx)
 	if err != nil {
 		return nil, fmt.Errorf("list bookable coaches: %w", err)
@@ -61,7 +92,11 @@ func (r *Repository) NextFreeTimes(ctx context.Context) ([]NextFree, error) {
 		id := c.CoachUserID
 		slots := freeSlots(now, loc, time.Duration(c.SessionMinutes)*time.Minute, windows[id], off[id], taken[id], bookingDays)
 		if len(slots) > 0 {
-			out = append(out, NextFree{CoachID: id.String(), StartsAtEpochMs: slots[0].UnixMilli()})
+			next := NextFree{CoachID: id.String(), StartsAtEpochMs: slots[0].UnixMilli()}
+			if askedFrom != nil {
+				next.FreeAt = partsOfWeek(slots, askedFrom)
+			}
+			out = append(out, next)
 		}
 	}
 	return out, nil

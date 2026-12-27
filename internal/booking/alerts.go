@@ -43,7 +43,7 @@ func (a *Alerts) Sweep(ctx context.Context) error {
 	if any, err := a.repo.q.HasFreeTimeAlerts(ctx); err != nil || !any {
 		return wrap("look for free time alerts", err)
 	}
-	free, err := a.repo.NextFreeTimes(ctx)
+	free, err := a.repo.NextFreeTimes(ctx, nil)
 	if err != nil {
 		return err
 	}
