@@ -641,7 +641,7 @@ func (r *Repository) move(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, b 
 	if changed == 0 {
 		return errCannotMove
 	}
-	return nil
+	return r.notifier.SessionOff(ctx, tx, b)
 }
 
 // Cancel calls off a booking that hasn't started and tells the other side, with
@@ -697,7 +697,7 @@ func (r *Repository) cancel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, 
 	if changed == 0 {
 		return errStarted
 	}
-	return nil
+	return r.notifier.SessionOff(ctx, tx, b)
 }
 
 // EraseUser cancels the upcoming sessions of someone who deletes their account,

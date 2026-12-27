@@ -1,6 +1,7 @@
 package apitest
 
 import (
+	"fmt"
 	"net/http"
 	"slices"
 	"strings"
@@ -120,6 +121,38 @@ func TestBothSidesAreRemindedOfASessionOnce(t *testing.T) {
 	if sent := a.sentPushes(); len(sent) != 0 {
 		t.Errorf("reminded again: %+v", sent)
 	}
+}
+
+func TestCancelledOrMovedSessionTakesBackThePhonesReminder(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	a.registerDevice(c, "coach-phone")
+	a.registerDevice(learner, "learner-phone")
+	slots := a.slots(c)
+	session := a.book(learner, c, slots[len(slots)-1])
+	a.allPushes()
+
+	expectTakenBack := func(startsAt int64) {
+		t.Helper()
+		var devices []string
+		for _, p := range a.allPushes() {
+			if p.Title != "" {
+				continue // the chat message about it
+			}
+			if want := fmt.Sprintf("session-%s-%d", session.ID, startsAt); p.Unschedule != want {
+				t.Errorf("takes back %q, want %q", p.Unschedule, want)
+			}
+			devices = append(devices, p.device)
+		}
+		slices.Sort(devices)
+		if !slices.Equal(devices, []string{"coach-phone", "learner-phone"}) {
+			t.Errorf("taken back on %v", devices)
+		}
+	}
+	a.do(learner, "POST", "/bookings/"+session.ID+"/move", obj{"startsAtEpochMs": slots[len(slots)-2]}, http.StatusOK, nil)
+	expectTakenBack(slots[len(slots)-1])
+	a.do(c, "POST", "/bookings/"+session.ID+"/cancel", nil, http.StatusOK, nil)
+	expectTakenBack(slots[len(slots)-2])
 }
 
 func TestLearnerIsAskedToRateACoachOnce(t *testing.T) {

@@ -19,6 +19,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -186,8 +187,14 @@ func (p pushRecorder) Send(_ context.Context, deviceID string, m push.Message, _
 	return nil
 }
 
-// sentPushes sends what is queued and returns it.
+// sentPushes sends what is queued and returns the notifications in it.
 func (a *api) sentPushes() []sentPush {
+	a.t.Helper()
+	return slices.DeleteFunc(a.allPushes(), func(p sentPush) bool { return p.Title == "" })
+}
+
+// allPushes is sentPushes along with those that show nothing.
+func (a *api) allPushes() []sentPush {
 	a.t.Helper()
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()

@@ -48,6 +48,24 @@ func (n *Notifier) MessageAdded(ctx context.Context, tx pgx.Tx, t messaging.Thre
 	})
 }
 
+// reminderID is the id of the reminder that the app also schedules on the phone,
+// for when this server sleeps (SessionReminders.kt). It has the time in it, so
+// that taking back the one of an earlier time leaves the new one.
+func reminderID(b sqlcgen.BookingDetail) string {
+	return fmt.Sprintf("session-%s-%d", b.ID, b.StartsAt.Time.UnixMilli())
+}
+
+// SessionOff implements booking.Notifier.
+func (n *Notifier) SessionOff(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
+	for _, userID := range []uuid.UUID{b.CoachUserID, b.CoacheeUserID} {
+		m := push.Message{Unschedule: reminderID(b), TTL: time.Until(b.StartsAt.Time)}
+		if err := n.push.Enqueue(ctx, tx, userID.String(), m); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
 // SessionSoon implements booking.ReminderSender. The app opens the session from
 // "bookingId", as "role", like a message.
 func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
@@ -59,7 +77,8 @@ func (n *Notifier) SessionSoon(ctx context.Context, tx pgx.Tx, b sqlcgen.Booking
 		return n.push.Enqueue(ctx, tx, userID.String(), push.Message{
 			Title:       "Session with " + other,
 			Body:        startsIn(left),
-			CollapseKey: "session-" + b.ID.String(),
+			CollapseKey: reminderID(b),
+			Unschedule:  reminderID(b),
 			Data:        map[string]string{"type": "session", "bookingId": b.ID.String(), "role": role},
 			TTL:         left,
 		})
