@@ -1,13 +1,16 @@
 package coach
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"net/http"
 	"sort"
 	"strconv"
+	"time"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"coach-backend/internal/auth"
@@ -24,6 +27,7 @@ type Handler struct {
 	repo     *Repository
 	authRepo *auth.Repository
 	flags    featureflag.Client
+	calendar Calendar
 }
 
 // Option configures optional Handler dependencies without changing the
@@ -36,6 +40,17 @@ type Option func(*Handler)
 // featureflag.New("") — see internal/platform/featureflag.
 func WithFeatureFlags(flags featureflag.Client) Option {
 	return func(h *Handler) { h.flags = flags }
+}
+
+// Calendar has when coaches can be booked, soonest first and in the coach's own
+// time zone. internal/booking implements it.
+type Calendar interface {
+	FreeTimes(ctx context.Context, coachID uuid.UUID) ([]time.Time, error)
+}
+
+// WithCalendar puts the coach's next free times on their page. Without it the page has none.
+func WithCalendar(calendar Calendar) Option {
+	return func(h *Handler) { h.calendar = calendar }
 }
 
 func NewHandler(repo *Repository, authRepo *auth.Repository, opts ...Option) *Handler {

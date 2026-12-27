@@ -1,13 +1,16 @@
 package coach
 
 import (
+	"context"
 	_ "embed"
 	"errors"
 	"html/template"
 	"log/slog"
 	"net/http"
+	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
@@ -35,8 +38,12 @@ type page struct {
 	// Photo is absolute, because the preview in a chat needs that.
 	Photo string
 	// Rating is empty until someone has rated the coach.
-	Rating   string
-	Place    string
+	Rating string
+	Place  string
+	// Days are the next ones with free times, none for a coach who can't be booked now.
+	Days []freeDay
+	// TimeZone is what the times are in, like "IST".
+	TimeZone string
 	AppLink  template.URL
 	Download string
 }
@@ -56,6 +63,7 @@ func (h *Handler) getCoachPage(w http.ResponseWriter, r *http.Request) {
 		content.Coach = &coach
 		content.Photo = absoluteURL(r, coach.PhotoURL)
 		content.Place = placeLabel(coach)
+		content.addTimes(h.freeTimes(r.Context(), coach))
 		if coach.Rating != nil {
 			content.Rating = strconv.FormatFloat(*coach.Rating, 'f', 1, 64)
 		}
@@ -79,6 +87,50 @@ func (h *Handler) findCoach(r *http.Request) (Coach, error) {
 		return Coach{}, pgx.ErrNoRows
 	}
 	return h.repo.GetCoachByID(r.Context(), id)
+}
+
+// maxDays keeps the page short. The app has all of them.
+const maxDays = 4
+
+type freeDay struct{ Day, Times string }
+
+// freeTimes gives none if they can't be loaded, because the page is useful without.
+func (h *Handler) freeTimes(ctx context.Context, c Coach) []time.Time {
+	id, err := uuid.Parse(c.ID)
+	if err != nil || h.calendar == nil || !c.AcceptingRequests {
+		return nil
+	}
+	times, err := h.calendar.FreeTimes(ctx, id)
+	if err != nil {
+		slog.ErrorContext(ctx, "coach page: free times", "error", err)
+	}
+	return times
+}
+
+// addTimes groups the times, which are in order, by day.
+func (p *page) addTimes(times []time.Time) {
+	for len(times) > 0 && len(p.Days) < maxDays {
+		day := times[0].Format("Mon 2 Jan")
+		end := slices.IndexFunc(times, func(t time.Time) bool { return t.Format("Mon 2 Jan") != day })
+		if end < 0 {
+			end = len(times)
+		}
+		p.Days = append(p.Days, freeDay{Day: day, Times: timesLabel(times[:end])})
+		p.TimeZone = times[0].Format("MST")
+		times = times[end:]
+	}
+}
+
+// timesLabel writes the times of one day like "7, 8:30 AM, 5 PM".
+func timesLabel(times []time.Time) string {
+	parts := make([]string, len(times))
+	for i, t := range times {
+		parts[i] = strings.TrimSuffix(t.Format("3:04"), ":00")
+		if half := t.Format("PM"); i == len(times)-1 || times[i+1].Format("PM") != half {
+			parts[i] += " " + half
+		}
+	}
+	return strings.Join(parts, ", ")
 }
 
 func placeLabel(c Coach) string {

@@ -121,7 +121,7 @@ func run() error {
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
 		auth.NewHandler(authRepo),
 		account.NewHandler(accounts),
-		coach.NewHandler(coachRepo, authRepo, coach.WithFeatureFlags(flags)),
+		coach.NewHandler(coachRepo, authRepo, coach.WithFeatureFlags(flags), coach.WithCalendar(bookingRepo)),
 		coachee.NewHandler(coacheeRepo, authRepo, photoRefs),
 		media.NewHandler(photos, photoRefs, authRepo),
 		interest.NewHandler(interestRepo, authRepo),
