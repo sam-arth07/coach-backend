@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"coach-backend/internal/platform/apierror"
 	"coach-backend/internal/platform/db/sqlcgen"
@@ -28,6 +29,9 @@ type Hours struct {
 	// MeetingLink is where all online sessions take place, "" without one. Only
 	// people with a session see it. A body without it, as older apps send, keeps it.
 	MeetingLink *string `json:"meetingLink"`
+	// Address is where all sessions in person take place, "" without one. It is
+	// often someone's home, so it is as private as MeetingLink, and kept like it.
+	Address *string `json:"address"`
 }
 
 // Window is one stretch of a weekday, in minutes since midnight in the coach's
@@ -83,6 +87,9 @@ type Booking struct {
 	// MeetingLink is where to join an upcoming online session, "" if the coach
 	// hasn't given one and for every other session.
 	MeetingLink string `json:"meetingLink"`
+	// Address is where to go for an upcoming session in person, "" if the coach
+	// hasn't given one and for every other session.
+	Address string `json:"address"`
 	// Paid is what the coach noted. Both sides see it.
 	Paid bool `json:"paid"`
 	// Summary is what the coach wrote for the learner after the session, "" if nothing.
@@ -129,7 +136,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
 		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
-		MeetingLink: b.MeetingLink, Paid: b.Paid, Summary: b.Summary,
+		MeetingLink: b.MeetingLink, Address: b.Address, Paid: b.Paid, Summary: b.Summary,
 	}
 }
 
@@ -144,6 +151,7 @@ const (
 	minutesPerDay  = 24 * 60
 	maxDaysOff     = 100
 	maxMeetingLink = 500
+	maxAddress     = 300
 )
 
 var sessionLengths = []int{30, 45, 60, 90}
@@ -197,7 +205,22 @@ func validateHours(h *Hours) error {
 	if err := validateMeetingLink(h); err != nil {
 		return err
 	}
+	if err := validateAddress(h); err != nil {
+		return err
+	}
 	return validateDaysOff(h)
+}
+
+// validateAddress also puts it on one line, as maps apps search for it.
+func validateAddress(h *Hours) error {
+	if h.Address == nil {
+		return nil
+	}
+	*h.Address = strings.Join(strings.Fields(*h.Address), " ")
+	if utf8.RuneCountInString(*h.Address) > maxAddress {
+		return apierror.Validation(fmt.Sprintf("address can have up to %d characters", maxAddress))
+	}
+	return nil
 }
 
 // validateMeetingLink accepts any https address, because coaches use different

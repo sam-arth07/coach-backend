@@ -297,7 +297,7 @@ type Querier interface {
 	TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) ([]TakeFreeTimeAlertsRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
-	// Without a meeting_link the one there is stays.
+	// Without a meeting_link or an address the one there is stays.
 	UpsertBookingSettings(ctx context.Context, arg UpsertBookingSettingsParams) error
 	// Full replace of every client-editable column (PUT semantics), except that
 	// subcategory, delivery_mode and location keep their stored value unless the

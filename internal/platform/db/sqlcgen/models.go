@@ -68,6 +68,7 @@ type BookingDetail struct {
 	MeetingLink      string             `json:"meeting_link"`
 	Paid             bool               `json:"paid"`
 	Summary          string             `json:"summary"`
+	Address          string             `json:"address"`
 }
 
 type BookingHour struct {
@@ -83,6 +84,7 @@ type BookingSetting struct {
 	SessionMinutes int32              `json:"session_minutes"`
 	UpdatedAt      pgtype.Timestamptz `json:"updated_at"`
 	MeetingLink    string             `json:"meeting_link"`
+	Address        string             `json:"address"`
 }
 
 type Category struct {

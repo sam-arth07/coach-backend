@@ -64,6 +64,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   their profile's `sessionDays` taken from those; what `PUT /me/coach-profile` sends is ignored. No payment goes through the app.
   `meetingLink` in the hours is the one place where all the coach's online sessions are; leaving it out of the `PUT` keeps it too. Only
   the two people of an upcoming online session see it, on the booking, so don't put it on anything public.
+  `address` is the same for sessions in person, and often a home: the public profile only has the area.
   `laterStartsAtEpochMs` books the same time in later weeks along with it, all or none, from `GET /coaches/{id}/later-slots`. That is the only way to
   get further ahead than 14 days. They are separate bookings afterwards, but one chat message announces them.
   So the coach's own `/me/session-times` cover those weeks too, and a session that is weeks ahead can move to a day near it.

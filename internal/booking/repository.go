@@ -78,7 +78,7 @@ func (r *Repository) inTx(ctx context.Context, do func(tx pgx.Tx, q *sqlcgen.Que
 
 // GetHours returns a coach's hours, empty if they never set any.
 func (r *Repository) GetHours(ctx context.Context, coachID uuid.UUID) (Hours, error) {
-	hours := Hours{Windows: []Window{}, DaysOff: []string{}, MeetingLink: new(string)}
+	hours := Hours{Windows: []Window{}, DaysOff: []string{}, MeetingLink: new(string), Address: new(string)}
 	settings, err := r.q.GetBookingSettings(ctx, coachID)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return hours, nil
@@ -88,6 +88,7 @@ func (r *Repository) GetHours(ctx context.Context, coachID uuid.UUID) (Hours, er
 	}
 	minutes := int(settings.SessionMinutes)
 	hours.TimeZone, hours.SessionMinutes, hours.MeetingLink = &settings.TimeZone, &minutes, &settings.MeetingLink
+	hours.Address = &settings.Address
 
 	rows, err := r.q.ListBookingHours(ctx, coachID)
 	if err != nil {
@@ -127,6 +128,7 @@ func (r *Repository) SetHours(ctx context.Context, coachID uuid.UUID, hours Hour
 		if err := q.UpsertBookingSettings(ctx, sqlcgen.UpsertBookingSettingsParams{
 			CoachUserID: coachID, TimeZone: *hours.TimeZone, SessionMinutes: int32(*hours.SessionMinutes), //nolint:gosec // validated, at most 90
 			MeetingLink: hours.MeetingLink,
+			Address:     hours.Address,
 		}); err != nil {
 			return fmt.Errorf("save booking settings: %w", err)
 		}

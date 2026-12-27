@@ -614,6 +614,60 @@ func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
 	}
 }
 
+func TestSessionsInPersonHaveTheCoachesAddress(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	free := a.slots(c)
+	online := a.book(learner, c, free[0])
+	atThePlace := bookingBody(c, free[1])
+	atThePlace["deliveryMode"] = "IN_PERSON"
+	var inPerson booking.Booking
+	if a.do(learner, "POST", "/bookings", atThePlace, http.StatusCreated, &inPerson); inPerson.Address != "" {
+		t.Fatalf("address before the coach gave one = %q", inPerson.Address)
+	}
+
+	const address = "12 MG Road, 2nd floor, Bengaluru"
+	week := []string{"MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY"}
+	hours := hoursBody(week...)
+	hours["address"] = strings.Repeat("ü", 301)
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusUnprocessableEntity, nil)
+	hours["address"] = " 12 MG Road,\n2nd floor, Bengaluru "
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+
+	get := func(u *user, id string) (b booking.Booking) {
+		a.do(u, "GET", "/bookings/"+id, nil, http.StatusOK, &b)
+		return b
+	}
+	// It also counts for the session booked before.
+	for _, u := range []*user{c, learner} {
+		if got := get(u, inPerson.ID).Address; got != address {
+			t.Errorf("address of the session in person = %q", got)
+		}
+	}
+	if got := get(learner, online.ID).Address; got != "" {
+		t.Errorf("address of the online session = %q", got)
+	}
+
+	// Older apps don't send it.
+	var saved booking.Hours
+	a.do(c, "PUT", "/me/booking-hours", hoursBody(week...), http.StatusOK, &saved)
+	if saved.Address == nil || *saved.Address != address {
+		t.Errorf("address after saving hours without one = %v", saved.Address)
+	}
+
+	// Someone whose session is off has no reason to go there.
+	a.do(learner, "POST", "/bookings/"+inPerson.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := get(learner, inPerson.ID).Address; got != "" {
+		t.Errorf("address of the cancelled session = %q", got)
+	}
+
+	hours["address"] = ""
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, &saved)
+	if saved.Address == nil || *saved.Address != "" {
+		t.Errorf("address after removing it = %v", saved.Address)
+	}
+}
+
 func TestCoachNotesWhatWasPaid(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
