@@ -103,8 +103,8 @@ func TestPartsOfWeek(t *testing.T) {
 	}
 	at := func(day, hour int) time.Time { return time.Date(2026, 12, day, hour, 0, 0, 0, kolkata).UTC() }
 	// The 26th is a Saturday.
-	got := partsOfWeek([]time.Time{at(25, 11), at(25, 10), at(25, 12), at(25, 17), at(26, 0), at(27, 23), at(28, 16)}, kolkata)
-	want := []string{"WEEKDAY_MORNING", "WEEKDAY_AFTERNOON", "WEEKDAY_EVENING", "WEEKEND_MORNING", "WEEKEND_EVENING"}
+	got := partsOfWeek([]time.Time{at(25, 11), at(25, 10), at(25, 12), at(25, 17), at(26, 4), at(27, 23), at(28, 16)}, kolkata)
+	want := []string{"WEEKDAY_MORNING", "WEEKDAY_AFTERNOON", "WEEKDAY_EVENING", "WEEKEND_EVENING"}
 	if !slices.Equal(got, want) {
 		t.Errorf("parts = %v, want %v", got, want)
 	}

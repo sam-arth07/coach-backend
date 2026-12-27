@@ -36,10 +36,18 @@ func partOfWeek(t time.Time) string {
 	}
 }
 
+// The night is part of none. It comes up when a coach is in another time zone, and
+// calling 2 AM a morning would send people to someone they can't meet.
+const morningStartHour = 5
+
 func partsOfWeek(slots []time.Time, loc *time.Location) []string {
 	var parts []string
 	for _, slot := range slots {
-		if part := partOfWeek(slot.In(loc)); !slices.Contains(parts, part) {
+		local := slot.In(loc)
+		if local.Hour() < morningStartHour {
+			continue
+		}
+		if part := partOfWeek(local); !slices.Contains(parts, part) {
 			parts = append(parts, part)
 		}
 	}
