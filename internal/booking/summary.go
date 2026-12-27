@@ -24,9 +24,13 @@ var (
 	errAccountDeleted = apierror.New(http.StatusConflict, "ACCOUNT_DELETED", "this account was deleted")
 )
 
-// Notifier tells a learner about a summary, inside the transaction that saves
-// it. Implemented by internal/notification.
+// Notifier tells people's phones about a change that has no chat message, inside
+// the transaction that makes it. Implemented by internal/notification.
 type Notifier interface {
+	// SessionOff takes back the reminders for the time in b, which was cancelled
+	// or moved away from.
+	SessionOff(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
+	// SummaryWritten tells the learner about a summary.
 	SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
 }
 

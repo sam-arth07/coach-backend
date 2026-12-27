@@ -68,6 +68,9 @@ func NewFCM(serviceAccountJSON []byte) (*FCM, error) {
 
 type object = map[string]any
 
+// maxTTL is the longest FCM allows. It refuses a message with more.
+const maxTTL = 28 * 24 * time.Hour
+
 // fcmRequest doesn't say which platform the device is, because FCM picks the
 // "android" or the "apns" part itself.
 //
@@ -76,9 +79,10 @@ type object = map[string]any
 // last few: FCM collapses such messages, whatever collapse key they have, and
 // keeps up to 100 of these.
 func fcmRequest(deviceID string, m Message, ttl time.Duration, now time.Time) object {
-	seconds := max(int64(ttl/time.Second), 0)
+	seconds := int64(min(max(ttl, 0), maxTTL) / time.Second)
 
-	androidData := map[string]string{"push.title": m.Title, "push.body": m.Body}
+	isSilent := m.Title == "" && m.Body == ""
+	androidData := map[string]string{}
 	maps.Copy(androidData, m.Data)
 
 	apnsHeaders := object{
@@ -86,7 +90,22 @@ func fcmRequest(deviceID string, m Message, ttl time.Duration, now time.Time) ob
 		"apns-priority":   "10",
 		"apns-expiration": strconv.FormatInt(now.Unix()+seconds, 10),
 	}
-	aps := object{"alert": object{"title": m.Title, "body": m.Body}, "sound": "default"}
+	aps := object{}
+	if isSilent {
+		// Apple refuses these with a higher priority.
+		apnsHeaders["apns-push-type"] = "background"
+		apnsHeaders["apns-priority"] = "5"
+	} else {
+		androidData["push.title"], androidData["push.body"] = m.Title, m.Body
+		aps["alert"], aps["sound"] = object{"title": m.Title, "body": m.Body}, "default"
+	}
+	apnsPayload := object{"aps": aps}
+	if m.Unschedule != "" {
+		androidData["push.unschedule"] = m.Unschedule
+		apnsPayload["push.unschedule"] = m.Unschedule
+		// Wakes the app, which has to do it.
+		aps["content-available"] = 1
+	}
 	if m.CollapseKey != "" {
 		androidData["push.tag"] = m.CollapseKey
 		apnsHeaders["apns-collapse-id"] = m.CollapseKey
@@ -102,7 +121,7 @@ func fcmRequest(deviceID string, m Message, ttl time.Duration, now time.Time) ob
 			"ttl":      strconv.FormatInt(seconds, 10) + "s",
 			"data":     androidData,
 		},
-		"apns": object{"headers": apnsHeaders, "payload": object{"aps": aps}},
+		"apns": object{"headers": apnsHeaders, "payload": apnsPayload},
 	}
 	if len(m.Data) > 0 {
 		message["data"] = m.Data

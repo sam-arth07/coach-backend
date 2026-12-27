@@ -40,6 +40,9 @@ module builds the notification from what this one sends.
    })
    ```
 
+   `Unschedule` takes back a notification that the app scheduled on the phone itself. A message with
+   only that shows nothing.
+
    Outside an HTTP request, call `service.Wake()` after committing.
 
 `Sender` is an interface, for tests or for another service than FCM.

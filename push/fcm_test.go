@@ -55,6 +55,52 @@ func TestFCMRequest(t *testing.T) {
 	}
 }
 
+func TestTTLStaysWithinWhatFCMAllows(t *testing.T) {
+	now := time.Unix(1000, 0)
+	message := fcmRequest("device", Message{Title: "Soon"}, 40*24*time.Hour, now)["message"].(object)
+	if ttl := message["android"].(object)["ttl"]; ttl != "2419200s" {
+		t.Errorf("android ttl = %v", ttl)
+	}
+	if expires := message["apns"].(object)["headers"].(object)["apns-expiration"]; expires != "2420200" {
+		t.Errorf("ios expiration = %v", expires)
+	}
+}
+
+func TestTakingBackAReminder(t *testing.T) {
+	// Goes through JSON, as Firebase sees it.
+	request := func(m Message) (androidData, headers, payload map[string]any) {
+		raw, err := json.Marshal(fcmRequest("device", m, time.Hour, time.Now()))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var got struct {
+			Message struct {
+				Android struct{ Data map[string]any }
+				APNS    struct{ Headers, Payload map[string]any }
+			}
+		}
+		if err := json.Unmarshal(raw, &got); err != nil {
+			t.Fatal(err)
+		}
+		return got.Message.Android.Data, got.Message.APNS.Headers, got.Message.APNS.Payload
+	}
+
+	android, headers, payload := request(Message{Unschedule: "session-1"})
+	aps := payload["aps"].(map[string]any)
+	if len(android) != 1 || android["push.unschedule"] != "session-1" || payload["push.unschedule"] != "session-1" {
+		t.Errorf("silent: android %v, ios %v", android, payload)
+	}
+	if headers["apns-push-type"] != "background" || headers["apns-priority"] != "5" || len(aps) != 1 || aps["content-available"] != 1.0 {
+		t.Errorf("silent: headers %v, aps %v", headers, aps)
+	}
+
+	android, headers, payload = request(Message{Title: "Soon", Unschedule: "session-1"})
+	aps = payload["aps"].(map[string]any)
+	if android["push.title"] != "Soon" || headers["apns-push-type"] != "alert" || aps["alert"] == nil || aps["content-available"] != 1.0 {
+		t.Errorf("shown: android %v, headers %v, aps %v", android, headers, aps)
+	}
+}
+
 func TestFCMErrors(t *testing.T) {
 	detail := func(s string) string { return `{"error":{"message":"m","details":[` + s + `]}}` }
 	retry := errors.New("retry")

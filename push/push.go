@@ -38,7 +38,7 @@ const (
 // ErrInvalidDevice means a device id can't have come from Firebase.
 var ErrInvalidDevice = errors.New("push: invalid device id")
 
-// Message is one notification. FCM allows about 4 KB for all of it, so a long
+// Message is one notification, or takes one back. FCM allows about 4 KB for all of it, so a long
 // Body is shortened.
 type Message struct {
 	Title string `json:"title"`
@@ -50,10 +50,14 @@ type Message struct {
 	// CollapseKey groups notifications of which only the newest matters. A new
 	// one replaces an earlier one that is unsent or still on screen. At most 64 bytes.
 	CollapseKey string `json:"collapseKey,omitempty"`
+	// Unschedule takes back a notification that the app was going to show by
+	// itself, given its id. Without a Title and a Body nothing is shown.
+	Unschedule string `json:"unschedule,omitempty"`
 	// Channel is the Android notification channel. The app must have created it.
 	// Empty uses the app's default.
 	Channel string `json:"channel,omitempty"`
-	// TTL is how long the notification is still worth showing. Default one day.
+	// TTL is how long the notification is still worth showing. Default one day,
+	// and FCM tries for at most four weeks.
 	TTL time.Duration `json:"-"`
 }
 

@@ -87,6 +87,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   message, call `push.Service.Enqueue` with the transaction. It has its own SQL instead of sqlc, so it can be moved.
 - Session reminders: `booking.Reminders` runs every 5 minutes and notifies both sides once, within the hour before a
   session, and asks the learner for a rating after their first session with a coach. It can only do so while the server is awake: on a free host that slept, the reminder comes late or not at all.
+  So the app also schedules one on the phone, 45 minutes before. Both have the id from `reminderID`, with which `SessionSoon` takes the place
+  of the phone's, and `SessionOff` takes it back when a session is cancelled or moved, with a push that shows nothing.
 - A learner can ask to be told when a fully booked coach has a free time (`/coaches/{id}/free-time-alert`). `booking.Alerts` compares the
   requests with the free times every 5 minutes, tells each learner once and removes the request. Nothing else has to know about it.
 - `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
