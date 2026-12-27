@@ -22,6 +22,9 @@
   p { margin: 4px 0; color: var(--muted); overflow-wrap: anywhere; }
   .bio { margin: 16px 0; color: var(--text); white-space: pre-line; }
   .price { color: var(--text); font-weight: 600; }
+  h2 { margin: 24px 0 8px; font-size: 1rem; }
+  ul { margin: 0 0 8px; padding: 0; list-style: none; }
+  li { margin: 4px 0; }
   .open { display: block; margin: 24px 0 16px; padding: 14px; border-radius: 12px; background: var(--text); color: var(--card); font-weight: 600; text-decoration: none; }
   .get { color: inherit; }
 </style>
@@ -36,6 +39,11 @@
   <p class="price">₹{{.PricePerSession}} per session</p>
   <p>{{$.Place}}</p>
   {{with .Bio}}<p class="bio">{{.}}</p>{{end}}
+  {{if $.Days}}
+  <h2>Next free times</h2>
+  <ul>{{range $.Days}}<li><b>{{.Day}}</b> {{.Times}}</li>{{end}}</ul>
+  <p>Times are in {{$.TimeZone}}. Book one in the app.</p>
+  {{end}}
   <a class="open" href="{{$.AppLink}}">Open in the app</a>
 {{else}}{{if .Failed}}
   <h1>Something went wrong</h1>

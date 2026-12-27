@@ -4,6 +4,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/google/uuid"
 )
@@ -44,5 +45,23 @@ func TestCoachPage(t *testing.T) {
 		if w.Code != http.StatusNotFound || !strings.Contains(w.Body.String(), "available") {
 			t.Errorf("GET %s: status = %d, body = %s", path, w.Code, w.Body)
 		}
+	}
+}
+
+func TestCoachPageHasTheNextFreeTimes(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	first := time.UnixMilli(a.slots(c)[0]).In(time.FixedZone("IST", 19800))
+	page := func() string { return a.request(nil, "GET", "/c/"+c.id.String(), nil).Body.String() }
+
+	if got, want := page(), "<b>"+first.Format("Mon 2 Jan")+"</b> "+first.Format("3"); !strings.Contains(got, want) || !strings.Contains(got, "in IST") {
+		t.Errorf("page has no %s:\n%s", want, got)
+	}
+
+	profile := profileBody()
+	profile["availabilitySet"] = false
+	a.do(c, "PUT", "/me/coach-profile", profile, http.StatusOK, nil)
+	if got := page(); strings.Contains(got, "free times") {
+		t.Errorf("a paused coach's page has times to book:\n%s", got)
 	}
 }

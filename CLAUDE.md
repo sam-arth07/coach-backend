@@ -94,7 +94,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - A learner can ask to be told when a fully booked coach has a free time (`/coaches/{id}/free-time-alert`). `booking.Alerts` compares the
   requests with the free times every 5 minutes, tells each learner once and removes the request. Nothing else has to know about it.
 - `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
-  (`coachapp://coach/{id}`) and a preview for chat apps. Released apps share this address, so it can't change.
+  (`coachapp://coach/{id}`) and a preview for chat apps. It lists the next free times of a coach who takes new coachees. Released apps share this address, so it can't change.
 - A chat message is a text, a photo (`photoRef`) or a time the coach suggests (`suggestedStartsAtEpochMs`), never two of them.
   A suggestion must be one of the coach's free times when it is sent, but doesn't reserve it; the learner books it like any other. A photo's text is always "📷 Photo", which is what the inbox,
   the notification and older apps show, and what remains once the sender deletes their account.

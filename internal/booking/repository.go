@@ -315,6 +315,19 @@ func (r *Repository) FreeSlots(ctx context.Context, coachID uuid.UUID) (Slots, e
 	return r.freeSlots(ctx, coachID, nil, bookingDays)
 }
 
+// FreeTimes implements coach.Calendar.
+func (r *Repository) FreeTimes(ctx context.Context, coachID uuid.UUID) ([]time.Time, error) {
+	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+	if err != nil || s == nil {
+		return nil, err
+	}
+	times := make([]time.Time, len(s.slots))
+	for i, slot := range s.slots {
+		times[i] = slot.In(s.loc)
+	}
+	return times, nil
+}
+
 // weeklyAfter lists the free times at the same hour on the same weekday in the
 // weeks after start. By the coach's clock, so 7:00 stays 7:00.
 func (s *schedule) weeklyAfter(start time.Time) []time.Time {
