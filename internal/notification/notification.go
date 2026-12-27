@@ -120,6 +120,22 @@ func (n *Notifier) TimeFree(ctx context.Context, tx pgx.Tx, learnerID, coachID u
 	})
 }
 
+// NoteChanged implements booking.Notifier. The app opens the session, where the
+// note is. A later version replaces it.
+func (n *Notifier) NoteChanged(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
+	learner := b.CoacheeName
+	if learner == "" {
+		learner = "Your coachee"
+	}
+	return n.push.Enqueue(ctx, tx, b.CoachUserID.String(), push.Message{
+		Title:       learner + " wrote a note for your session",
+		Body:        b.Note,
+		CollapseKey: "note-" + b.ID.String(),
+		Data:        map[string]string{"type": "session", "bookingId": b.ID.String(), "role": "COACH"},
+		TTL:         time.Until(b.StartsAt.Time),
+	})
+}
+
 // SummaryWritten implements booking.Notifier. The app opens the session, where
 // the summary is.
 func (n *Notifier) SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {

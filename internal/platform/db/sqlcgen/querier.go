@@ -282,6 +282,9 @@ type Querier interface {
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
 	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
+	// Only for a session that is still ahead. is_changed is false when it said the
+	// same before. Leaves updated_at alone, like SetBookingPaid.
+	SetBookingNote(ctx context.Context, arg SetBookingNoteParams) (bool, error)
 	// Repeating it keeps the time it was first noted. Leaves updated_at alone, which
 	// MarkReminded takes for the learner's last change. A cancelled session
 	// can't become paid, but the note can be taken back once the money was returned.
