@@ -22,13 +22,13 @@ const maxQueryWords = 12
 
 // searchText is what a search looks at.
 type searchText struct {
-	// headline has the words for who the coach is and what they teach, rest
-	// those of everything else on their page.
-	headline, rest []string
+	// headline has the words for who the coach is and what they teach, where
+	// those for the place, and prose those of everything else on their page.
+	headline, where, prose []string
 }
 
 func (t searchText) has(match func(word string) bool) bool {
-	return slices.ContainsFunc(t.headline, match) || slices.ContainsFunc(t.rest, match)
+	return slices.ContainsFunc(slices.Concat(t.headline, t.where, t.prose), match)
 }
 
 func searchTextOf(c Coach, categoryNames map[string]string) searchText {
@@ -39,25 +39,29 @@ func searchTextOf(c Coach, categoryNames map[string]string) searchText {
 	for _, id := range c.CategoryIDs {
 		headline = append(headline, categoryNames[id])
 	}
-	rest := []string{c.Bio, c.Location}
-	rest = append(rest, c.AudienceTypes...)
+	prose := append([]string{c.Bio}, c.AudienceTypes...)
 	for _, p := range c.Packages {
-		rest = append(rest, p.Name)
+		prose = append(prose, p.Name)
 	}
+	where := []string{c.Location}
 	if c.DeliveryMode != "IN_PERSON" {
-		rest = append(rest, "online")
+		where = append(where, "online")
 	}
 	if c.DeliveryMode != "REMOTE" {
-		rest = append(rest, "offline in person")
+		where = append(where, "offline in person")
 	}
-	return searchText{headline: words(strings.Join(headline, " ")), rest: words(strings.Join(rest, " "))}
+	return searchText{
+		headline: words(strings.Join(headline, " ")),
+		where:    words(strings.Join(where, " ")),
+		prose:    words(strings.Join(prose, " ")),
+	}
 }
 
 // search returns the coaches that have the most words of the query, best
 // first: those who have them in their name or subject, then by Score. So
 // "yoga for back pain" finds a yoga coach who writes about back pain, and
 // every yoga coach if none does. A typo is forgiven in a word that no coach
-// has, but only for names and subjects: in a bio, "paint" would find "pain".
+// has, but not in a bio, where "paint" would find "pain".
 //
 // It runs in Go over all listed coaches for the same reason as the ranking,
 // see ListCoachesForRanking.
@@ -90,7 +94,7 @@ func search(coaches []Coach, categoryNames map[string]string, query string) []Co
 			if slices.ContainsFunc(texts[i].headline, match) {
 				h.headline++
 				h.found++
-			} else if !hasTypo[j] && slices.ContainsFunc(texts[i].rest, match) {
+			} else if slices.ContainsFunc(texts[i].where, match) || !hasTypo[j] && slices.ContainsFunc(texts[i].prose, match) {
 				h.found++
 			}
 		}

@@ -19,6 +19,7 @@ func TestSearch(t *testing.T) {
 		coach("Ravi Kumar", "Swimming", "fitness", "Start in the shallow end.", "IN_PERSON"),
 		coach("Martha", "C++", "coding", "", "REMOTE"),
 	}
+	coaches[1].Location = "Indiranagar, Bengaluru"
 	coaches[4].Location, coaches[4].AudienceTypes = "", nil
 	names := map[string]string{"fitness": "Fitness", "dance": "Dance", "coding": "Coding"}
 
@@ -35,6 +36,8 @@ func TestSearch(t *testing.T) {
 		"swmming lessons":    {"Ravi Kumar"},
 		"swmming for kids":   {"Ravi Kumar"},
 		"paint online":       {"Asha", "Priya Rao", "Martha"},
+		"yoga koregoan":      {"Priya Rao", "Meera"},
+		"onlien yoga":        {"Asha", "Priya Rao"},
 		"men's grooming":     {},
 		"kid's dance":        {"Meera"},
 		"dancing":            {"Meera"},
