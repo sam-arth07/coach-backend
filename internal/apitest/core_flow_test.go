@@ -50,6 +50,35 @@ func TestSavedCoachProfileIsListed(t *testing.T) {
 	}
 }
 
+func TestSearchFindsACoachByWhatTheyWrite(t *testing.T) {
+	a := newAPI(t)
+	guitar, singing := a.newCoach(), a.newCoach()
+	body := profileBody()
+	body["name"], body["subcategory"], body["bio"] = "Mira", "Singing", "I also play the guitar."
+	a.do(singing, "PUT", "/me/coach-profile", body, http.StatusOK, nil)
+
+	found := func(query string) (ids []string) {
+		var p page[coach.Coach]
+		a.do(nil, "GET", "/coaches/search?"+query, nil, http.StatusOK, &p)
+		for _, c := range p.Items {
+			ids = append(ids, c.ID)
+		}
+		return ids
+	}
+	for query, want := range map[string][]string{
+		"q=guitar+lessons":           {guitar.id.String(), singing.id.String()},
+		"q=guitar&limit=1&offset=1":  {singing.id.String()},
+		"q=singer":                   {singing.id.String()},
+		"q=singing+music+with+piano": {singing.id.String()},
+		"q=chess":                    nil,
+	} {
+		if got := found(query); !slices.Equal(got, want) {
+			t.Errorf("search %s = %v, want %v", query, got, want)
+		}
+	}
+	a.do(nil, "GET", "/coaches/search", nil, http.StatusUnprocessableEntity, nil)
+}
+
 func TestCoachProfileOptionalFields(t *testing.T) {
 	a := newAPI(t)
 	c := a.newCoach()

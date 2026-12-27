@@ -38,7 +38,6 @@ type Querier interface {
 	CountOpenPracticeTasksOfLearner(ctx context.Context, coacheeUserID uuid.UUID) (int64, error)
 	CountPracticeTasks(ctx context.Context, threadID uuid.UUID) (CountPracticeTasksRow, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
-	CountSearchCoaches(ctx context.Context, query string) (int64, error)
 	// Sessions that took place, and with how many different people. Coaches
 	// without one have no row.
 	CountSessionsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CountSessionsByCoachIDsRow, error)
@@ -284,7 +283,6 @@ type Querier interface {
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
-	SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error)
 	// Only for a session that is still ahead. is_changed is false when it said the
 	// same before. Leaves updated_at alone, like SetBookingPaid.
 	SetBookingNote(ctx context.Context, arg SetBookingNoteParams) (bool, error)
