@@ -793,6 +793,51 @@ func TestCoachSuggestsATimeOutsideTheirHours(t *testing.T) {
 	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
 	a.book(learner, c, startsAt)
 	a.wantCode(c, "POST", path, obj{"withdrawnStartsAtEpochMs": startsAt}, http.StatusConflict, "NOT_SUGGESTED")
+
+	// It can also be taken back while the learner couldn't book it anyway, and stays so after that.
+	nextDay := time.Date(year, month, day+4, 22, 15, 0, 0, india)
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": nextDay.UnixMilli()}, http.StatusCreated, nil)
+	dayOff := "/me/days-off/" + nextDay.Format(time.DateOnly)
+	a.do(c, "PUT", dayOff, nil, http.StatusOK, nil)
+	a.do(c, "POST", path, obj{"withdrawnStartsAtEpochMs": nextDay.UnixMilli()}, http.StatusCreated, nil)
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested after the day off = %v", got)
+	}
+}
+
+func TestATimeIsEitherBookedOrTakenBack(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	th := a.newThread(learner, c)
+	path := "/threads/" + th.ID + "/messages"
+	india, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	year, month, day := time.Now().In(india).Date()
+	for i := range 8 {
+		startsAt := time.Date(year, month, day+3+i, 22, 15, 0, 0, india).UnixMilli()
+		a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+		withdrawal := obj{"withdrawnStartsAtEpochMs": startsAt, "requestId": uuid.NewString()}
+		var booked int
+		var takenBack [2]int
+		var wg sync.WaitGroup
+		wg.Go(func() { booked = a.request(learner, "POST", "/bookings", bookingBody(c, startsAt)).Code })
+		for j := range takenBack {
+			wg.Go(func() { takenBack[j] = a.request(c, "POST", path, withdrawal).Code })
+		}
+		wg.Wait()
+		if booked == http.StatusCreated {
+			if takenBack != [2]int{http.StatusConflict, http.StatusConflict} {
+				t.Errorf("round %d: booked, and taken back with %v", i, takenBack)
+			}
+			b := a.bookings(learner, "coachee", "upcoming")[0]
+			a.do(learner, "POST", "/bookings/"+b.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+		} else if booked != http.StatusConflict || takenBack[0]+takenBack[1] != http.StatusCreated+http.StatusOK {
+			t.Errorf("round %d: booking answered %d, taking back %v", i, booked, takenBack)
+		}
+	}
 }
 
 func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {

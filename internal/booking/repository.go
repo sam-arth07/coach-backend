@@ -422,22 +422,33 @@ func (r *Repository) SuggestionText(ctx context.Context, coachID uuid.UUID, star
 }
 
 // WithdrawalText implements messaging.Calendar.
-func (r *Repository) WithdrawalText(ctx context.Context, coachID, coacheeID uuid.UUID, startsAt time.Time) (string, error) {
-	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+func (r *Repository) WithdrawalText(ctx context.Context, coachID uuid.UUID, startsAt time.Time) (string, error) {
+	hours, err := r.GetHours(ctx, coachID)
 	if err != nil {
 		return "", err
 	}
-	if s == nil {
+	if hours.TimeZone == nil {
 		return "", errNotSuggested
 	}
-	times, err := r.suggestedTimes(ctx, s, coachID, coacheeID)
+	loc, err := time.LoadLocation(*hours.TimeZone)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("load time zone: %w", err)
+	}
+	return sessionTime(startsAt, loc) + " doesn't work for me after all.", nil
+}
+
+// CheckSuggested implements messaging.Calendar. The learner may not be able to
+// book the time right now, such as on a day off. It is still suggested then,
+// because they can again once the day off is removed.
+func (r *Repository) CheckSuggested(ctx context.Context, tx pgx.Tx, coachID, coacheeID uuid.UUID, startsAt time.Time) error {
+	times, err := listSuggested(ctx, r.q.WithTx(tx), coachID, coacheeID)
+	if err != nil {
+		return err
 	}
 	if !slices.ContainsFunc(times, startsAt.Equal) {
-		return "", errNotSuggested
+		return errNotSuggested
 	}
-	return sessionTime(startsAt, s.loc) + " doesn't work for me after all.", nil
+	return nil
 }
 
 // SuggestedSlots lists the times the coach suggested to this learner that can still be booked.
@@ -456,18 +467,24 @@ func (r *Repository) SuggestedSlots(ctx context.Context, coachID, coacheeID uuid
 	return out, err
 }
 
+// suggestedTimes lists the suggestions that this learner can book.
 func (r *Repository) suggestedTimes(ctx context.Context, s *schedule, coachID, coacheeID uuid.UUID) ([]time.Time, error) {
-	rows, err := r.q.ListSuggestedTimes(ctx, sqlcgen.ListSuggestedTimesParams{
+	times, err := listSuggested(ctx, r.q, coachID, coacheeID)
+	return slices.DeleteFunc(times, func(t time.Time) bool { return !s.canSuggest(t) }), err
+}
+
+// listSuggested lists the coming times that the coach suggested to this learner
+// and hasn't taken back, whether they can be booked or not.
+func listSuggested(ctx context.Context, q *sqlcgen.Queries, coachID, coacheeID uuid.UUID) ([]time.Time, error) {
+	rows, err := q.ListSuggestedTimes(ctx, sqlcgen.ListSuggestedTimesParams{
 		CoachUserID: coachID, CoacheeUserID: coacheeID, FromTime: timestamp(time.Now()),
 	})
 	if err != nil {
 		return nil, fmt.Errorf("list suggested times: %w", err)
 	}
-	var times []time.Time
-	for _, row := range rows {
-		if s.canSuggest(row.Time) {
-			times = append(times, row.Time)
-		}
+	times := make([]time.Time, len(rows))
+	for i, row := range rows {
+		times[i] = row.Time
 	}
 	return times, nil
 }
@@ -533,7 +550,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		if req.note != "" {
 			text += "\n" + req.note
 		}
-		// First, because it locks the pair's conversation. The two checks after
+		// First, because it locks the pair's conversation. The checks after
 		// it then can't be passed twice by requests sent at the same moment.
 		if err := r.inbox.AddCoacheeMessage(ctx, tx, req.coachID, req.coacheeID, text); err != nil {
 			return fmt.Errorf("tell the coach: %w", err)
@@ -543,6 +560,14 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		} else if existing != uuid.Nil {
 			id = existing
 			return errAlreadyBooked
+		}
+		// The coach may have taken their suggestion back since canBook.
+		if !slices.ContainsFunc(s.slots, req.startsAt.Equal) {
+			if err := r.CheckSuggested(ctx, tx, req.coachID, req.coacheeID, req.startsAt); errors.Is(err, errNotSuggested) {
+				return errSlotTaken
+			} else if err != nil {
+				return err
+			}
 		}
 		upcoming, err := q.CountUpcomingBookings(ctx, sqlcgen.CountUpcomingBookingsParams{CoachUserID: req.coachID, CoacheeUserID: req.coacheeID})
 		if err != nil {

@@ -10,6 +10,7 @@ import (
 
 	"github.com/go-chi/chi/v5"
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 
 	"coach-backend/internal/auth"
@@ -30,9 +31,11 @@ type Calendar interface {
 	// SuggestionText words a suggestion to meet at startsAt. It fails if that is
 	// not a free time of the coach.
 	SuggestionText(ctx context.Context, coachUserID uuid.UUID, startsAt time.Time) (string, error)
-	// WithdrawalText words taking that back. It fails if the learner can't book
-	// the suggestion any more, for example because they did.
-	WithdrawalText(ctx context.Context, coachUserID, coacheeUserID uuid.UUID, startsAt time.Time) (string, error)
+	// WithdrawalText words taking that back.
+	WithdrawalText(ctx context.Context, coachUserID uuid.UUID, startsAt time.Time) (string, error)
+	// CheckSuggested fails if there is no such suggestion to take back, for
+	// example because the learner has booked it.
+	CheckSuggested(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, startsAt time.Time) error
 }
 
 func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs, calendar Calendar) *Handler {
@@ -413,8 +416,10 @@ func (h *Handler) messageBody(ctx context.Context, sender uuid.UUID, thread sqlc
 		return SuggestionBody(startsAt, text), err
 	case req.WithdrawnStartsAtEpochMs != nil:
 		startsAt := time.UnixMilli(*req.WithdrawnStartsAtEpochMs)
-		text, err := h.calendar.WithdrawalText(ctx, thread.CoachUserID, thread.CoacheeUserID, startsAt)
-		return WithdrawalBody(startsAt, text), err
+		text, err := h.calendar.WithdrawalText(ctx, thread.CoachUserID, startsAt)
+		return WithdrawalBody(startsAt, text, func(ctx context.Context, tx pgx.Tx) error {
+			return h.calendar.CheckSuggested(ctx, tx, thread.CoachUserID, thread.CoacheeUserID, startsAt)
+		}), err
 	case photoKey != nil && text != "":
 		return Body{}, apierror.Validation("send a photo and a text as two messages")
 	case photoKey != nil:

@@ -261,6 +261,8 @@ type Body struct {
 	photoKey    *string
 	suggestedAt pgtype.Timestamptz
 	withdrawnAt pgtype.Timestamptz
+	// check runs once the conversation is locked, right before the message is stored.
+	check func(ctx context.Context, tx pgx.Tx) error
 }
 
 func TextBody(text string) Body { return Body{text: text} }
@@ -275,9 +277,10 @@ func SuggestionBody(startsAt time.Time, text string) Body {
 	return Body{text: text, suggestedAt: pgtype.Timestamptz{Time: startsAt, Valid: true}}
 }
 
-// WithdrawalBody takes back the suggestion to meet at startsAt.
-func WithdrawalBody(startsAt time.Time, text string) Body {
-	return Body{text: text, withdrawnAt: pgtype.Timestamptz{Time: startsAt, Valid: true}}
+// WithdrawalBody takes back the suggestion to meet at startsAt. check fails if
+// there is none any more.
+func WithdrawalBody(startsAt time.Time, text string, check func(context.Context, pgx.Tx) error) Body {
+	return Body{text: text, withdrawnAt: pgtype.Timestamptz{Time: startsAt, Valid: true}, check: check}
 }
 
 // SendMessage adds a message to an existing thread. senderIsCoach must already
@@ -320,10 +323,14 @@ func (r *Repository) SendMessage(ctx context.Context, thread sqlcgen.Thread, sen
 // SentMessage is what the sender already stored with requestID in this thread,
 // nil if there is nothing.
 func (r *Repository) SentMessage(ctx context.Context, threadID uuid.UUID, senderIsCoach bool, requestID pgtype.UUID) (*sqlcgen.Message, error) {
+	return sentMessage(ctx, r.q, threadID, senderIsCoach, requestID)
+}
+
+func sentMessage(ctx context.Context, q *sqlcgen.Queries, threadID uuid.UUID, senderIsCoach bool, requestID pgtype.UUID) (*sqlcgen.Message, error) {
 	if !requestID.Valid {
 		return nil, nil
 	}
-	msg, err := r.q.GetMessageByRequestID(ctx, sqlcgen.GetMessageByRequestIDParams{
+	msg, err := q.GetMessageByRequestID(ctx, sqlcgen.GetMessageByRequestIDParams{
 		ThreadID: threadID, SenderIsCoach: senderIsCoach, RequestID: requestID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
@@ -363,6 +370,15 @@ func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid
 		SenderIsCoach: senderIsCoach,
 	}); err != nil {
 		return sqlcgen.Message{}, fmt.Errorf("update thread: %w", err)
+	}
+	if body.check != nil {
+		if err := body.check(ctx, tx); err != nil {
+			// A repeated request may be what changed it, a moment ago.
+			if sent, sentErr := sentMessage(ctx, qtx, threadID, senderIsCoach, requestID); sentErr == nil && sent != nil {
+				return sqlcgen.Message{}, errAlreadySent
+			}
+			return sqlcgen.Message{}, err
+		}
 	}
 	msg, err := qtx.InsertMessage(ctx, sqlcgen.InsertMessageParams{
 		ThreadID:          threadID,

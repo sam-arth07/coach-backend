@@ -235,7 +235,7 @@ type Querier interface {
 	ListSavedCoaches(ctx context.Context, coacheeUserID uuid.UUID) ([]ListSavedCoachesRow, error)
 	ListSessionDaysByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionDay, error)
 	ListSessionPackagesByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]SessionPackage, error)
-	// What the coach suggested to this learner in their chat, unless they took it back or cancelled a session at that time since.
+	// What the coach suggested to this learner in their chat, unless it is booked, or they took it back or cancelled a session at that time since.
 	// internal/messaging owns the tables.
 	ListSuggestedTimes(ctx context.Context, arg ListSuggestedTimesParams) ([]pgtype.Timestamptz, error)
 	ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) ([]ListTakenTimesRow, error)
