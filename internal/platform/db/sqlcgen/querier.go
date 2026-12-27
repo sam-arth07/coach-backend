@@ -15,8 +15,9 @@ type Querier interface {
 	// Asking again starts the time it is kept for from the beginning.
 	AddFreeTimeAlert(ctx context.Context, arg AddFreeTimeAlertParams) error
 	AddUserRole(ctx context.Context, arg AddUserRoleParams) error
-	// Changes nothing when it was cancelled already or the session has started.
-	CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error)
+	// No row when it was cancelled already or the session has started. A prepaid one
+	// isn't paid any more, because the learner can book another for it.
+	CancelBooking(ctx context.Context, arg CancelBookingParams) (bool, error)
 	CloseTime(ctx context.Context, arg CloseTimeParams) error
 	CoachAcceptsNewThreads(ctx context.Context, userID uuid.UUID) (bool, error)
 	// A deleted account keeps its row, but can't be reviewed any more.
@@ -67,6 +68,7 @@ type Querier interface {
 	DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UUID) error
 	DeletePracticeTask(ctx context.Context, id uuid.UUID) error
 	DeletePracticeTasksOfUser(ctx context.Context, userID uuid.UUID) error
+	DeletePrepaidSessionsOf(ctx context.Context, userID uuid.UUID) error
 	// Run before writing the new ones, so a coach who has none any more loses the old.
 	DeleteResponsivenessStats(ctx context.Context) error
 	DeleteReviewsOfCoach(ctx context.Context, coachUserID uuid.UUID) error
@@ -149,6 +151,8 @@ type Querier interface {
 	GetPracticeTaskByRequest(ctx context.Context, arg GetPracticeTaskByRequestParams) (PracticeTask, error)
 	// The conversation that tasks belong to, with the names of both sides.
 	GetPracticeThread(ctx context.Context, id uuid.UUID) (GetPracticeThreadRow, error)
+	// How many a coach's learner has left, by their conversation.
+	GetPrepaidSessions(ctx context.Context, arg GetPrepaidSessionsParams) (GetPrepaidSessionsRow, error)
 	// What someone's sessions that took place come to, on one side of them. Weeks
 	// begin on Monday in the time zone they ask for. The weeks in a row go on until
 	// a whole week without a session is over.
@@ -211,7 +215,7 @@ type Querier interface {
 	// Curated list, no pagination per spec — capped to a sane ceiling so an
 	// unbounded editorial list can't blow up the response.
 	ListFeaturedCoaches(ctx context.Context) ([]ListFeaturedCoachesRow, error)
-	// Everyone who booked this coach, or whom the coach has a note about. Whoever
+	// Everyone who booked this coach or paid for sessions, or whom the coach has a note about. Whoever
 	// comes next is first, then those without a session ahead, last seen first.
 	ListLearners(ctx context.Context, arg ListLearnersParams) ([]ListLearnersRow, error)
 	// Child-collection batch fetches, keyed by coach_user_id = ANY(...). Used both
@@ -224,6 +228,8 @@ type Querier interface {
 	ListOpenPracticeTasksOfLearner(ctx context.Context, arg ListOpenPracticeTasksOfLearnerParams) ([]ListOpenPracticeTasksOfLearnerRow, error)
 	// What is left to do first, in the order it was given, then what was done last.
 	ListPracticeTasks(ctx context.Context, arg ListPracticeTasksParams) ([]PracticeTask, error)
+	// What a learner has left with each coach.
+	ListPrepaidSessions(ctx context.Context, coacheeUserID uuid.UUID) ([]ListPrepaidSessionsRow, error)
 	// Raw per-review ratings (rating is a real NOT NULL column, no aggregate) —
 	// Repository averages these in Go per coach_user_id and reports rating=nil
 	// when a coach has zero rows. See the file-level comment for why this isn't
@@ -283,6 +289,7 @@ type Querier interface {
 	// Whatever overlaps it, which can be more than one after the length of sessions changed.
 	OpenTime(ctx context.Context, arg OpenTimeParams) error
 	RemoveMessagePhotosOfUser(ctx context.Context, userID uuid.UUID) error
+	ReturnPrepaidSession(ctx context.Context, arg ReturnPrepaidSessionParams) error
 	// Changes no row when the list is full. Saving someone twice keeps their place.
 	SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, error)
 	SaveLearnerNote(ctx context.Context, arg SaveLearnerNoteParams) error
@@ -298,6 +305,7 @@ type Querier interface {
 	SetBookingSummary(ctx context.Context, arg SetBookingSummaryParams) (bool, error)
 	// Ticking off a task again keeps the time of the first tick.
 	SetPracticeTaskDone(ctx context.Context, arg SetPracticeTaskDoneParams) (PracticeTask, error)
+	SetPrepaidSessions(ctx context.Context, arg SetPrepaidSessionsParams) error
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
 	// Someone who learns already has given their name and photo. Without a price the
@@ -308,6 +316,8 @@ type Querier interface {
 	StartCoacheeProfile(ctx context.Context, userID uuid.UUID) error
 	// Removes the alerts about these coaches, so nobody is told twice.
 	TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) ([]TakeFreeTimeAlertsRow, error)
+	// How many are left then. No row if there was none.
+	TakePrepaidSession(ctx context.Context, arg TakePrepaidSessionParams) (int32, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error
 	UpdateCoachVerificationStatus(ctx context.Context, arg UpdateCoachVerificationStatusParams) (CoachProfile, error)
 	// Without a meeting_link or an address the one there is stays.

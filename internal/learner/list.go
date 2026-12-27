@@ -76,7 +76,7 @@ func (r *Repository) List(ctx context.Context, coachID uuid.UUID, namePart strin
 		items[i] = Listed{
 			Learner: Learner{
 				SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note, Goal: row.Goal,
-				TasksToDo: row.TasksToDo, TasksDone: row.TasksDone,
+				TasksToDo: row.TasksToDo, TasksDone: row.TasksDone, PrepaidSessions: row.PrepaidSessions,
 			},
 			ThreadID:             row.ThreadID.String(),
 			Name:                 row.Name,

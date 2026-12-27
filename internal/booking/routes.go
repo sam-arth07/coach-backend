@@ -20,6 +20,8 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Put("/coaches/{id}/free-time-alert", h.putAlert)
 		r.Get("/coaches/{id}/suggested-slots", h.getSuggestedSlots)
 		r.Get("/me/bookings", h.list)
+		r.Get("/me/prepaid-sessions", h.getPrepaid)
+		r.Put("/me/learners/{threadId}/prepaid-sessions", h.putPrepaid)
 		r.Get("/me/earnings", h.getEarnings)
 		r.Get("/me/progress", h.getProgress)
 		r.Post("/bookings", h.create)

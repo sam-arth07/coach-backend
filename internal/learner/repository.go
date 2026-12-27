@@ -1,6 +1,6 @@
 // Package learner is what a coach knows about a learner: how many sessions they
 // had, and the coach's own note. It owns learner_notes and only reads threads,
-// bookings and practice_tasks. The note is for the coach alone; no other endpoint returns it.
+// bookings, prepaid_sessions and practice_tasks. The note is for the coach alone; no other endpoint returns it.
 package learner
 
 import (
@@ -34,6 +34,8 @@ type Learner struct {
 	// did of it since the last session.
 	TasksToDo int64 `json:"tasksToDo"`
 	TasksDone int64 `json:"tasksDone"`
+	// PrepaidSessions are paid for and not booked yet. internal/booking changes them.
+	PrepaidSessions int32 `json:"prepaidSessions"`
 }
 
 type Repository struct {
@@ -67,7 +69,7 @@ func (r *Repository) get(ctx context.Context, coachID, threadID uuid.UUID) (sqlc
 func toLearner(row sqlcgen.GetLearnerRow) Learner {
 	return Learner{
 		SessionsDone: row.SessionsDone, LastSessionAtEpochMs: epochMs(row.LastSessionAt), Note: row.Note, Goal: row.Goal,
-		TasksToDo: row.TasksToDo, TasksDone: row.TasksDone,
+		TasksToDo: row.TasksToDo, TasksDone: row.TasksDone, PrepaidSessions: row.PrepaidSessions,
 	}
 }
 

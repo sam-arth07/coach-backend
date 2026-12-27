@@ -28,10 +28,12 @@ func (q *Queries) AddFreeTimeAlert(ctx context.Context, arg AddFreeTimeAlertPara
 	return err
 }
 
-const cancelBooking = `-- name: CancelBooking :execrows
+const cancelBooking = `-- name: CancelBooking :one
 UPDATE bookings
-SET status = 'CANCELLED', cancelled_by_coach = $1::boolean, updated_at = now()
+SET status = 'CANCELLED', cancelled_by_coach = $1::boolean, updated_at = now(),
+    paid_at = CASE WHEN NOT prepaid THEN paid_at END
 WHERE id = $2 AND status = 'CONFIRMED' AND starts_at > now()
+RETURNING prepaid
 `
 
 type CancelBookingParams struct {
@@ -39,13 +41,13 @@ type CancelBookingParams struct {
 	ID      uuid.UUID `json:"id"`
 }
 
-// Changes nothing when it was cancelled already or the session has started.
-func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) (int64, error) {
-	result, err := q.db.Exec(ctx, cancelBooking, arg.ByCoach, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+// No row when it was cancelled already or the session has started. A prepaid one
+// isn't paid any more, because the learner can book another for it.
+func (q *Queries) CancelBooking(ctx context.Context, arg CancelBookingParams) (bool, error) {
+	row := q.db.QueryRow(ctx, cancelBooking, arg.ByCoach, arg.ID)
+	var prepaid bool
+	err := row.Scan(&prepaid)
+	return prepaid, err
 }
 
 const closeTime = `-- name: CloseTime :exec
@@ -197,6 +199,15 @@ func (q *Queries) DeletePastClosedTimes(ctx context.Context, coachUserID uuid.UU
 	return err
 }
 
+const deletePrepaidSessionsOf = `-- name: DeletePrepaidSessionsOf :exec
+DELETE FROM prepaid_sessions WHERE coach_user_id = $1 OR coachee_user_id = $1
+`
+
+func (q *Queries) DeletePrepaidSessionsOf(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, deletePrepaidSessionsOf, userID)
+	return err
+}
+
 const getBookableCoach = `-- name: GetBookableCoach :one
 SELECT delivery_mode, price_per_session FROM coach_profiles WHERE user_id = $1
 `
@@ -215,7 +226,7 @@ func (q *Queries) GetBookableCoach(ctx context.Context, userID uuid.UUID) (GetBo
 }
 
 const getBooking = `-- name: GetBooking :one
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address FROM booking_details WHERE id = $1
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address, prepaid FROM booking_details WHERE id = $1
 `
 
 func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, error) {
@@ -244,6 +255,7 @@ func (q *Queries) GetBooking(ctx context.Context, id uuid.UUID) (BookingDetail, 
 		&i.Paid,
 		&i.Summary,
 		&i.Address,
+		&i.Prepaid,
 	)
 	return i, err
 }
@@ -312,6 +324,33 @@ func (q *Queries) GetEarnings(ctx context.Context, coachUserID uuid.UUID) (GetEa
 		&i.MonthSessions,
 		&i.MonthAmount,
 	)
+	return i, err
+}
+
+const getPrepaidSessions = `-- name: GetPrepaidSessions :one
+SELECT t.coachee_user_id, COALESCE(p.sessions, 0)::int AS sessions, (u.deleted_at IS NOT NULL)::boolean AS account_deleted
+FROM threads t
+JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN prepaid_sessions p ON p.coach_user_id = t.coach_user_id AND p.coachee_user_id = t.coachee_user_id
+WHERE t.id = $1 AND t.coach_user_id = $2
+`
+
+type GetPrepaidSessionsParams struct {
+	ThreadID    uuid.UUID `json:"thread_id"`
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+}
+
+type GetPrepaidSessionsRow struct {
+	CoacheeUserID  uuid.UUID `json:"coachee_user_id"`
+	Sessions       int32     `json:"sessions"`
+	AccountDeleted bool      `json:"account_deleted"`
+}
+
+// How many a coach's learner has left, by their conversation.
+func (q *Queries) GetPrepaidSessions(ctx context.Context, arg GetPrepaidSessionsParams) (GetPrepaidSessionsRow, error) {
+	row := q.db.QueryRow(ctx, getPrepaidSessions, arg.ThreadID, arg.CoachUserID)
+	var i GetPrepaidSessionsRow
+	err := row.Scan(&i.CoacheeUserID, &i.Sessions, &i.AccountDeleted)
 	return i, err
 }
 
@@ -396,8 +435,8 @@ func (q *Queries) HasFreeTimeAlerts(ctx context.Context) (bool, error) {
 }
 
 const insertBooking = `-- name: InsertBooking :one
-INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id, prepaid, paid_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9::boolean, CASE WHEN $9::boolean THEN now() END)
 RETURNING id
 `
 
@@ -410,6 +449,7 @@ type InsertBookingParams struct {
 	Price         int32              `json:"price"`
 	Note          string             `json:"note"`
 	RequestID     pgtype.UUID        `json:"request_id"`
+	Prepaid       bool               `json:"prepaid"`
 }
 
 func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (uuid.UUID, error) {
@@ -422,6 +462,7 @@ func (q *Queries) InsertBooking(ctx context.Context, arg InsertBookingParams) (u
 		arg.Price,
 		arg.Note,
 		arg.RequestID,
+		arg.Prepaid,
 	)
 	var id uuid.UUID
 	err := row.Scan(&id)
@@ -625,7 +666,7 @@ func (q *Queries) ListBookingHours(ctx context.Context, coachUserID uuid.UUID) (
 }
 
 const listBookingsAsCoach = `-- name: ListBookingsAsCoach :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address, prepaid FROM booking_details
 WHERE coach_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -676,6 +717,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 			&i.Paid,
 			&i.Summary,
 			&i.Address,
+			&i.Prepaid,
 		); err != nil {
 			return nil, err
 		}
@@ -688,7 +730,7 @@ func (q *Queries) ListBookingsAsCoach(ctx context.Context, arg ListBookingsAsCoa
 }
 
 const listBookingsAsCoachee = `-- name: ListBookingsAsCoachee :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address, prepaid FROM booking_details
 WHERE coachee_user_id = $1 AND upcoming = $2::boolean
 ORDER BY CASE WHEN $2::boolean THEN starts_at END, starts_at DESC, id
 LIMIT $4 OFFSET $3
@@ -738,6 +780,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 			&i.Paid,
 			&i.Summary,
 			&i.Address,
+			&i.Prepaid,
 		); err != nil {
 			return nil, err
 		}
@@ -750,7 +793,7 @@ func (q *Queries) ListBookingsAsCoachee(ctx context.Context, arg ListBookingsAsC
 }
 
 const listCancellableBookings = `-- name: ListCancellableBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address, prepaid FROM booking_details
 WHERE (coach_user_id = $1 OR coachee_user_id = $1)
   AND status = 'CONFIRMED' AND starts_at > now()
 ORDER BY thread_id, starts_at
@@ -790,6 +833,7 @@ func (q *Queries) ListCancellableBookings(ctx context.Context, userID uuid.UUID)
 			&i.Paid,
 			&i.Summary,
 			&i.Address,
+			&i.Prepaid,
 		); err != nil {
 			return nil, err
 		}
@@ -901,6 +945,41 @@ func (q *Queries) ListEarlierSummaries(ctx context.Context, arg ListEarlierSumma
 	return items, nil
 }
 
+const listPrepaidSessions = `-- name: ListPrepaidSessions :many
+SELECT p.coach_user_id, cp.name AS coach_name, p.sessions
+FROM prepaid_sessions p
+JOIN coach_profiles cp ON cp.user_id = p.coach_user_id
+WHERE p.coachee_user_id = $1 AND p.sessions > 0
+ORDER BY cp.name, p.coach_user_id
+`
+
+type ListPrepaidSessionsRow struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	CoachName   string    `json:"coach_name"`
+	Sessions    int32     `json:"sessions"`
+}
+
+// What a learner has left with each coach.
+func (q *Queries) ListPrepaidSessions(ctx context.Context, coacheeUserID uuid.UUID) ([]ListPrepaidSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listPrepaidSessions, coacheeUserID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListPrepaidSessionsRow
+	for rows.Next() {
+		var i ListPrepaidSessionsRow
+		if err := rows.Scan(&i.CoachUserID, &i.CoachName, &i.Sessions); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listSuggestedTimes = `-- name: ListSuggestedTimes :many
 SELECT DISTINCT m.suggested_starts_at::timestamptz AS starts_at
 FROM threads t JOIN messages m ON m.thread_id = t.id
@@ -979,7 +1058,7 @@ func (q *Queries) ListTakenTimes(ctx context.Context, arg ListTakenTimesParams) 
 }
 
 const listUnpaidBookings = `-- name: ListUnpaidBookings :many
-SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address FROM booking_details
+SELECT id, coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, status, cancelled_by_coach, upcoming, coach_name, coach_photo_ref, coach_location, coachee_name, coachee_photo_ref, thread_id, account_deleted, meeting_link, paid, summary, address, prepaid FROM booking_details
 WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND NOT upcoming AND NOT paid
 ORDER BY starts_at DESC, id
 LIMIT $3 OFFSET $2
@@ -1024,6 +1103,7 @@ func (q *Queries) ListUnpaidBookings(ctx context.Context, arg ListUnpaidBookings
 			&i.Paid,
 			&i.Summary,
 			&i.Address,
+			&i.Prepaid,
 		); err != nil {
 			return nil, err
 		}
@@ -1156,6 +1236,21 @@ func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
 	return err
 }
 
+const returnPrepaidSession = `-- name: ReturnPrepaidSession :exec
+INSERT INTO prepaid_sessions (coach_user_id, coachee_user_id, sessions) VALUES ($1, $2, 1)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE SET sessions = prepaid_sessions.sessions + 1
+`
+
+type ReturnPrepaidSessionParams struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+}
+
+func (q *Queries) ReturnPrepaidSession(ctx context.Context, arg ReturnPrepaidSessionParams) error {
+	_, err := q.db.Exec(ctx, returnPrepaidSession, arg.CoachUserID, arg.CoacheeUserID)
+	return err
+}
+
 const setBookingNote = `-- name: SetBookingNote :one
 WITH before AS (
     SELECT o.id, o.note FROM bookings o
@@ -1228,6 +1323,22 @@ func (q *Queries) SetBookingSummary(ctx context.Context, arg SetBookingSummaryPa
 	return is_first, err
 }
 
+const setPrepaidSessions = `-- name: SetPrepaidSessions :exec
+INSERT INTO prepaid_sessions (coach_user_id, coachee_user_id, sessions) VALUES ($1, $2, $3)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE SET sessions = EXCLUDED.sessions
+`
+
+type SetPrepaidSessionsParams struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	Sessions      int32     `json:"sessions"`
+}
+
+func (q *Queries) SetPrepaidSessions(ctx context.Context, arg SetPrepaidSessionsParams) error {
+	_, err := q.db.Exec(ctx, setPrepaidSessions, arg.CoachUserID, arg.CoacheeUserID, arg.Sessions)
+	return err
+}
+
 const takeFreeTimeAlerts = `-- name: TakeFreeTimeAlerts :many
 WITH taken AS (
     DELETE FROM free_time_alerts WHERE coach_user_id = ANY($1::uuid[])
@@ -1262,6 +1373,25 @@ func (q *Queries) TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) 
 		return nil, err
 	}
 	return items, nil
+}
+
+const takePrepaidSession = `-- name: TakePrepaidSession :one
+UPDATE prepaid_sessions SET sessions = sessions - 1
+WHERE coach_user_id = $1 AND coachee_user_id = $2 AND sessions > 0
+RETURNING sessions
+`
+
+type TakePrepaidSessionParams struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+}
+
+// How many are left then. No row if there was none.
+func (q *Queries) TakePrepaidSession(ctx context.Context, arg TakePrepaidSessionParams) (int32, error) {
+	row := q.db.QueryRow(ctx, takePrepaidSession, arg.CoachUserID, arg.CoacheeUserID)
+	var sessions int32
+	err := row.Scan(&sessions)
+	return sessions, err
 }
 
 const upsertBookingSettings = `-- name: UpsertBookingSettings :exec

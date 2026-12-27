@@ -80,15 +80,51 @@ SELECT count(*) FROM bookings
 WHERE coach_user_id = $1 AND coachee_user_id = $2 AND status = 'CONFIRMED' AND starts_at > now();
 
 -- name: InsertBooking :one
-INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+INSERT INTO bookings (coach_user_id, coachee_user_id, starts_at, ends_at, delivery_mode, price, note, request_id, prepaid, paid_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, $8, sqlc.arg('prepaid')::boolean, CASE WHEN sqlc.arg('prepaid')::boolean THEN now() END)
 RETURNING id;
 
--- name: CancelBooking :execrows
--- Changes nothing when it was cancelled already or the session has started.
+-- name: CancelBooking :one
+-- No row when it was cancelled already or the session has started. A prepaid one
+-- isn't paid any more, because the learner can book another for it.
 UPDATE bookings
-SET status = 'CANCELLED', cancelled_by_coach = sqlc.arg('by_coach')::boolean, updated_at = now()
-WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now();
+SET status = 'CANCELLED', cancelled_by_coach = sqlc.arg('by_coach')::boolean, updated_at = now(),
+    paid_at = CASE WHEN NOT prepaid THEN paid_at END
+WHERE id = sqlc.arg('id') AND status = 'CONFIRMED' AND starts_at > now()
+RETURNING prepaid;
+
+-- name: GetPrepaidSessions :one
+-- How many a coach's learner has left, by their conversation.
+SELECT t.coachee_user_id, COALESCE(p.sessions, 0)::int AS sessions, (u.deleted_at IS NOT NULL)::boolean AS account_deleted
+FROM threads t
+JOIN users u ON u.id = t.coachee_user_id
+LEFT JOIN prepaid_sessions p ON p.coach_user_id = t.coach_user_id AND p.coachee_user_id = t.coachee_user_id
+WHERE t.id = sqlc.arg('thread_id') AND t.coach_user_id = sqlc.arg('coach_user_id');
+
+-- name: SetPrepaidSessions :exec
+INSERT INTO prepaid_sessions (coach_user_id, coachee_user_id, sessions) VALUES ($1, $2, $3)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE SET sessions = EXCLUDED.sessions;
+
+-- name: TakePrepaidSession :one
+-- How many are left then. No row if there was none.
+UPDATE prepaid_sessions SET sessions = sessions - 1
+WHERE coach_user_id = $1 AND coachee_user_id = $2 AND sessions > 0
+RETURNING sessions;
+
+-- name: ReturnPrepaidSession :exec
+INSERT INTO prepaid_sessions (coach_user_id, coachee_user_id, sessions) VALUES ($1, $2, 1)
+ON CONFLICT (coach_user_id, coachee_user_id) DO UPDATE SET sessions = prepaid_sessions.sessions + 1;
+
+-- name: ListPrepaidSessions :many
+-- What a learner has left with each coach.
+SELECT p.coach_user_id, cp.name AS coach_name, p.sessions
+FROM prepaid_sessions p
+JOIN coach_profiles cp ON cp.user_id = p.coach_user_id
+WHERE p.coachee_user_id = $1 AND p.sessions > 0
+ORDER BY cp.name, p.coach_user_id;
+
+-- name: DeletePrepaidSessionsOf :exec
+DELETE FROM prepaid_sessions WHERE coach_user_id = sqlc.arg('user_id') OR coachee_user_id = sqlc.arg('user_id');
 
 -- name: MoveBooking :execrows
 -- Changes nothing when the session has started, or was cancelled or moved meanwhile.
