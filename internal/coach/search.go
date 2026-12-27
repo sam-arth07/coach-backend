@@ -27,6 +27,10 @@ type searchText struct {
 	headline, rest []string
 }
 
+func (t searchText) has(match func(word string) bool) bool {
+	return slices.ContainsFunc(t.headline, match) || slices.ContainsFunc(t.rest, match)
+}
+
 func searchTextOf(c Coach, categoryNames map[string]string) searchText {
 	headline := []string{c.Name}
 	if c.Subcategory != nil {
@@ -52,8 +56,8 @@ func searchTextOf(c Coach, categoryNames map[string]string) searchText {
 // search returns the coaches that have the most words of the query, best
 // first: those who have them in their name or subject, then by Score. So
 // "yoga for back pain" finds a yoga coach who writes about back pain, and
-// every yoga coach if none does. Only when nothing matches, a typo is
-// forgiven.
+// every yoga coach if none does. A typo is forgiven in a word that no coach
+// has.
 //
 // It runs in Go over all listed coaches for the same reason as the ranking,
 // see ListCoachesForRanking.
@@ -63,29 +67,28 @@ func search(coaches []Coach, categoryNames map[string]string, query string) []Co
 	for i, c := range coaches {
 		texts[i] = searchTextOf(c, categoryNames)
 	}
-	found := bestMatches(coaches, texts, wanted, matches)
-	if len(found) == 0 {
-		found = bestMatches(coaches, texts, wanted, matchesWithTypo)
-	}
-	return found
-}
-
-func bestMatches(coaches []Coach, texts []searchText, wanted []string, match func(word, wanted string) bool) []Coach {
 	type hit struct {
 		coach           Coach
 		found, headline int
 		score           float64
 	}
+	matchers := make([]func(word string) bool, len(wanted))
+	for i, w := range wanted {
+		matchers[i] = func(word string) bool { return matches(word, w) }
+		if !slices.ContainsFunc(texts, func(t searchText) bool { return t.has(matchers[i]) }) {
+			matchers[i] = func(word string) bool { return matchesWithTypo(word, w) }
+		}
+	}
+
 	best := 0
 	hits := make([]hit, 0, len(coaches))
 	for i, c := range coaches {
 		h := hit{coach: c, score: Score(c, 0)}
-		for _, w := range wanted {
-			has := func(word string) bool { return match(word, w) }
-			if slices.ContainsFunc(texts[i].headline, has) {
-				h.found++
+		for _, match := range matchers {
+			if slices.ContainsFunc(texts[i].headline, match) {
 				h.headline++
-			} else if slices.ContainsFunc(texts[i].rest, has) {
+			}
+			if texts[i].has(match) {
 				h.found++
 			}
 		}
@@ -117,8 +120,12 @@ func queryWords(query string) []string {
 	return found[:min(len(found), maxQueryWords)]
 }
 
+var apostrophes = strings.NewReplacer("'", "", "’", "")
+
 // words splits a text into lower-case words. "+" and "#" stay, for C++ and C#.
+// "Kid's" becomes "kids", because a lone "s" would match a lot.
 func words(text string) []string {
+	text = apostrophes.Replace(text)
 	return strings.FieldsFunc(strings.ToLower(text), func(r rune) bool {
 		return !unicode.IsLetter(r) && !unicode.IsNumber(r) && !unicode.IsMark(r) && r != '+' && r != '#'
 	})
