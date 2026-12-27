@@ -109,6 +109,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   for both, `/me/practice-tasks` for what a learner has left with all coaches. Only the coach adds and removes them, only the learner ticks them off.
   `/me/learners` counts what is left and what was done since the last session. The learner is notified of the first one within 10 minutes, the coach once everything is done. They go when either account is deleted.
 - A coach in a list or on their page has `sessionsDone` and `peopleCoached`, counted from the bookings that took place, so nobody can make them up in their profile.
+- `GET /coaches/search` (`internal/coach/search.go`) compares each word of the query with the name, subject, category, bio, place and packages
+  of every listed coach, in Go like the ranking. Coaches with the most words win, those with them in the name or subject first; fillers such as "teacher" are ignored.
 - Saved coaches (`/me/saved-coaches`, in `internal/coach`): at most 100 per learner, so the list is sent whole. A paused coach
   stays in it with `acceptingRequests` false.
 - One review per coachee per coach, only once they share a thread. `GET .../reviews/mine` returns it. Posting again edits it (200).

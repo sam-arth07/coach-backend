@@ -25,8 +25,8 @@ func NewRepository(pool *pgxpool.Pool, refs storage.Refs) *Repository {
 }
 
 // coreFields is the shared scalar shape behind every discovery query
-// (ListCoaches, ListFeaturedCoaches, ListCoachesForRanking, GetCoachByID,
-// SearchCoaches) — each has its own sqlc-generated row type with identical
+// (ListCoaches, ListFeaturedCoaches, ListCoachesForRanking,
+// GetCoachByID) — each has its own sqlc-generated row type with identical
 // columns, so these tiny adapters exist purely to normalize into one type
 // before assembleCoaches attaches the batch-fetched child collections.
 type coreFields struct {
@@ -93,18 +93,6 @@ func coreFromGetCoachByID(r sqlcgen.GetCoachByIDRow) coreFields {
 		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
 		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
 		AcceptingRequests: r.AvailabilitySet,
-	}
-}
-
-func coreFromSearchCoaches(r sqlcgen.SearchCoachesRow) coreFields {
-	return coreFields{
-		UserID: r.UserID, Name: r.Name, PhotoRef: r.PhotoRef, Bio: r.Bio,
-		Subcategory: r.Subcategory, DeliveryMode: r.DeliveryMode,
-		PricePerSession: r.PricePerSession, ExperienceYears: r.ExperienceYears,
-		Location: r.Location, AudienceTypes: r.AudienceTypes, BatchTypes: r.BatchTypes,
-		VerificationStatus: r.VerificationStatus, IsNew: r.IsNew,
-		InterestedCount: r.InterestedCount, ResponsiveTier: r.ResponsiveTier,
-		AcceptingRequests: true,
 	}
 }
 
@@ -184,30 +172,6 @@ func (r *Repository) GetCoachByID(ctx context.Context, id uuid.UUID) (Coach, err
 		return Coach{}, err
 	}
 	return coaches[0], nil
-}
-
-func (r *Repository) SearchCoaches(ctx context.Context, query string, limit, offset int) ([]Coach, int, error) {
-	rows, err := r.q.SearchCoaches(ctx, sqlcgen.SearchCoachesParams{
-		Query:       query,
-		LimitCount:  toInt32(limit),
-		OffsetCount: toInt32(offset),
-	})
-	if err != nil {
-		return nil, 0, fmt.Errorf("search coaches: %w", err)
-	}
-	total, err := r.q.CountSearchCoaches(ctx, query)
-	if err != nil {
-		return nil, 0, fmt.Errorf("count search coaches: %w", err)
-	}
-	cores := make([]coreFields, len(rows))
-	for i, row := range rows {
-		cores[i] = coreFromSearchCoaches(row)
-	}
-	coaches, err := r.assembleCoaches(ctx, cores)
-	if err != nil {
-		return nil, 0, err
-	}
-	return coaches, int(total), nil
 }
 
 // assembleCoaches batch-fetches every child collection (media, certs,

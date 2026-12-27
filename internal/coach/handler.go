@@ -175,12 +175,22 @@ func (h *Handler) searchCoaches(w http.ResponseWriter, r *http.Request) {
 	}
 	limit, offset := parseLimitOffset(r)
 
-	coaches, total, err := h.repo.SearchCoaches(r.Context(), query, limit, offset)
+	categories, err := h.repo.ListCategories(r.Context())
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, paginatedCoaches{Items: coaches, Total: total})
+	names := make(map[string]string, len(categories))
+	for _, c := range categories {
+		names[c.ID] = c.Name
+	}
+	coaches, err := h.repo.ListCoachesForRanking(r.Context(), nil)
+	if err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
+	found := search(coaches, names, query)
+	writeJSON(w, http.StatusOK, paginatedCoaches{Items: paginateCoaches(found, limit, offset), Total: len(found)})
 }
 
 func (h *Handler) getMyCoachProfile(w http.ResponseWriter, r *http.Request) {

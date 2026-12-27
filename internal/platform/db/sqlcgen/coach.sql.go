@@ -29,28 +29,6 @@ func (q *Queries) CountCoaches(ctx context.Context, categoryID *string) (int64, 
 	return count, err
 }
 
-const countSearchCoaches = `-- name: CountSearchCoaches :one
-SELECT COUNT(*) FROM coach_profiles cp
-WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
-  AND cp.availability_set
-  AND (
-    cp.name ILIKE '%' || $1::text || '%'
-    OR cp.subcategory ILIKE '%' || $1::text || '%'
-    OR EXISTS (
-      SELECT 1 FROM coach_categories cc
-      JOIN categories cat ON cat.id = cc.category_id
-      WHERE cc.coach_user_id = cp.user_id AND cat.name ILIKE '%' || $1::text || '%'
-    )
-  )
-`
-
-func (q *Queries) CountSearchCoaches(ctx context.Context, query string) (int64, error) {
-	row := q.db.QueryRow(ctx, countSearchCoaches, query)
-	var count int64
-	err := row.Scan(&count)
-	return count, err
-}
-
 const countSessionsByCoachIDs = `-- name: CountSessionsByCoachIDs :many
 SELECT coach_user_id, count(*)::int AS sessions, count(DISTINCT coachee_user_id)::int AS people FROM bookings
 WHERE coach_user_id = ANY($1::uuid[]) AND status = 'CONFIRMED' AND ends_at <= now()
@@ -981,97 +959,6 @@ func (q *Queries) SaveCoach(ctx context.Context, arg SaveCoachParams) (int64, er
 		return 0, err
 	}
 	return result.RowsAffected(), nil
-}
-
-const searchCoaches = `-- name: SearchCoaches :many
-SELECT
-    cp.user_id, cp.name, cp.photo_ref, cp.bio, cp.subcategory, cp.delivery_mode,
-    cp.price_per_session, cp.experience_years, cp.location, cp.audience_types,
-    cp.batch_types, cp.verification_status, cp.created_at,
-    (cp.created_at > now() - interval '30 days') AS is_new,
-    COALESCE(itr.interested_count, 0)::int AS interested_count,
-    COALESCE(rs.responsive_tier, 'STANDARD') AS responsive_tier
-FROM coach_profiles cp
-LEFT JOIN (
-    SELECT coach_user_id, COUNT(*) AS interested_count
-    FROM interests GROUP BY coach_user_id
-) itr ON itr.coach_user_id = cp.user_id
-LEFT JOIN responsiveness_stats rs ON rs.coach_user_id = cp.user_id
-WHERE cp.delivery_mode IS NOT NULL AND cp.price_per_session IS NOT NULL
-  AND cp.availability_set
-  AND (
-    cp.name ILIKE '%' || $1::text || '%'
-    OR cp.subcategory ILIKE '%' || $1::text || '%'
-    OR EXISTS (
-      SELECT 1 FROM coach_categories cc
-      JOIN categories cat ON cat.id = cc.category_id
-      WHERE cc.coach_user_id = cp.user_id AND cat.name ILIKE '%' || $1::text || '%'
-    )
-  )
-ORDER BY cp.created_at DESC
-LIMIT $3 OFFSET $2
-`
-
-type SearchCoachesParams struct {
-	Query       string `json:"query"`
-	OffsetCount int32  `json:"offset_count"`
-	LimitCount  int32  `json:"limit_count"`
-}
-
-type SearchCoachesRow struct {
-	UserID             uuid.UUID          `json:"user_id"`
-	Name               string             `json:"name"`
-	PhotoRef           *string            `json:"photo_ref"`
-	Bio                string             `json:"bio"`
-	Subcategory        *string            `json:"subcategory"`
-	DeliveryMode       *string            `json:"delivery_mode"`
-	PricePerSession    *int32             `json:"price_per_session"`
-	ExperienceYears    *int32             `json:"experience_years"`
-	Location           *string            `json:"location"`
-	AudienceTypes      []string           `json:"audience_types"`
-	BatchTypes         []string           `json:"batch_types"`
-	VerificationStatus string             `json:"verification_status"`
-	CreatedAt          pgtype.Timestamptz `json:"created_at"`
-	IsNew              bool               `json:"is_new"`
-	InterestedCount    int32              `json:"interested_count"`
-	ResponsiveTier     string             `json:"responsive_tier"`
-}
-
-func (q *Queries) SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([]SearchCoachesRow, error) {
-	rows, err := q.db.Query(ctx, searchCoaches, arg.Query, arg.OffsetCount, arg.LimitCount)
-	if err != nil {
-		return nil, err
-	}
-	defer rows.Close()
-	var items []SearchCoachesRow
-	for rows.Next() {
-		var i SearchCoachesRow
-		if err := rows.Scan(
-			&i.UserID,
-			&i.Name,
-			&i.PhotoRef,
-			&i.Bio,
-			&i.Subcategory,
-			&i.DeliveryMode,
-			&i.PricePerSession,
-			&i.ExperienceYears,
-			&i.Location,
-			&i.AudienceTypes,
-			&i.BatchTypes,
-			&i.VerificationStatus,
-			&i.CreatedAt,
-			&i.IsNew,
-			&i.InterestedCount,
-			&i.ResponsiveTier,
-		); err != nil {
-			return nil, err
-		}
-		items = append(items, i)
-	}
-	if err := rows.Err(); err != nil {
-		return nil, err
-	}
-	return items, nil
 }
 
 const startCoachProfile = `-- name: StartCoachProfile :exec
