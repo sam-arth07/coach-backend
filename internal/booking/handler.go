@@ -125,6 +125,21 @@ func (h *Handler) getLaterSlots(w http.ResponseWriter, r *http.Request) {
 	respond(w, r, http.StatusOK, slots, err)
 }
 
+// getSuggestedSlots handles GET /coaches/{id}/suggested-slots, the times the coach
+// suggested to the caller. They can be outside the coach's hours, so not in getSlots.
+func (h *Handler) getSuggestedSlots(w http.ResponseWriter, r *http.Request) {
+	u, ok := caller(w, r, "COACHEE")
+	if !ok {
+		return
+	}
+	id, ok := pathID(w, r, "coach not found")
+	if !ok {
+		return
+	}
+	slots, err := h.repo.SuggestedSlots(r.Context(), id, u.ID)
+	respond(w, r, http.StatusOK, slots, err)
+}
+
 // getNextFree handles GET /coaches/next-free?timeZone=, for the lists of coaches. Public
 // like those. Without the time zone, which older apps leave out, there is no freeAt.
 func (h *Handler) getNextFree(w http.ResponseWriter, r *http.Request) {

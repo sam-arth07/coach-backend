@@ -14,6 +14,8 @@ const (
 	maxBookingDays = bookingDays + 7*laterWeeks
 	// minNotice is the shortest warning a coach gets before a session.
 	minNotice = time.Hour
+	// suggestionStep is what the start of a time outside the coach's hours is a multiple of.
+	suggestionStep = 5 * time.Minute
 )
 
 // window is one stretch of a weekday during which a coach can be booked, in
@@ -60,6 +62,15 @@ func freeSlots(now time.Time, loc *time.Location, length time.Duration, windows 
 	}
 	slices.SortFunc(slots, time.Time.Compare)
 	return slots
+}
+
+// canSuggest reports whether the coach could teach at start, also outside their
+// hours. A day off or a time they closed is theirs, even if they suggested it before.
+func (s *schedule) canSuggest(start time.Time) bool {
+	return !start.Before(time.Now().Add(minNotice)) &&
+		daysAhead(start, s.loc) < bookingDays &&
+		!slices.Contains(s.daysOff, start.In(s.loc).Format(time.DateOnly)) &&
+		!slices.ContainsFunc(s.busy, interval{start, start.Add(s.length)}.overlaps)
 }
 
 // daysAhead is how many dates t is after today in loc.

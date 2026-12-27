@@ -98,7 +98,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
 - `GET /c/{id}` is the one web page here: what a shared link to a coach opens, with a button that opens the app
   (`coachapp://coach/{id}`) and a preview for chat apps. It lists the next free times of a coach who takes new coachees. Released apps share this address, so it can't change.
 - A chat message is a text, a photo (`photoRef`) or a time the coach suggests (`suggestedStartsAtEpochMs`), never two of them.
-  A suggestion must be one of the coach's free times when it is sent, but doesn't reserve it; the learner books it like any other. A photo's text is always "📷 Photo", which is what the inbox,
+  A suggestion can be outside the coach's hours, but not at a time they closed, on a day off or during a session. It doesn't reserve
+  the time; the learner books it like any other. `GET /coaches/{id}/suggested-slots` has the ones that can still be booked, and outside the hours only that learner can. A photo's text is always "📷 Photo", which is what the inbox,
   the notification and older apps show, and what remains once the sender deletes their account.
 - `seenUntilEpochMs` on a thread says up to which message the other side has seen it. Fetching the messages is what marks them as seen.
 - What a coach knows about a learner (`/me/learners/{threadId}`, `internal/learner`): sessions so far and the coach's own

@@ -700,7 +700,79 @@ func TestCoachSuggestsATimeInTheChat(t *testing.T) {
 	free := a.slots(c)[0]
 	a.do(learner, "POST", path, obj{"suggestedStartsAtEpochMs": free}, http.StatusForbidden, nil)
 	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": free, "text": "Free then?"}, http.StatusUnprocessableEntity, nil)
-	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": free + 60_000}, http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": free + 60_000}, http.StatusUnprocessableEntity, nil)
+}
+
+func TestCoachSuggestsATimeOutsideTheirHours(t *testing.T) {
+	a := newAPI(t)
+	c, learner, other := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Meera")
+	th := a.newThread(learner, c)
+	a.newThread(other, c)
+	path := "/threads/" + th.ID + "/messages"
+	suggested := func(u *user) []int64 {
+		var s booking.Slots
+		a.do(u, "GET", "/coaches/"+c.id.String()+"/suggested-slots", nil, http.StatusOK, &s)
+		return s.StartsAtEpochMs
+	}
+
+	// Late in the evening, which no hours in these tests include.
+	india, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	year, month, day := time.Now().In(india).Date()
+	late := time.Date(year, month, day+3, 22, 15, 0, 0, india)
+	startsAt := late.UnixMilli()
+	if slices.Contains(a.slots(c), startsAt) {
+		t.Fatal("the time is within the coach's hours")
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": late.AddDate(0, 0, 14).UnixMilli()}, http.StatusConflict, "SLOT_TAKEN")
+
+	// Only for the learner it was suggested to.
+	if got := suggested(learner); !slices.Equal(got, []int64{startsAt}) {
+		t.Errorf("suggested = %v, want %d", got, startsAt)
+	}
+	if got := suggested(other); len(got) != 0 {
+		t.Errorf("someone else sees %v", got)
+	}
+	a.wantCode(other, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+
+	// A day off takes it back.
+	date := late.Format(time.DateOnly)
+	hours := hoursBody("MONDAY")
+	hours["daysOff"] = []string{date}
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested on a day off = %v", got)
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+	a.wantCode(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusConflict, "SLOT_TAKEN")
+	hours["daysOff"] = []string{}
+	a.do(c, "PUT", "/me/booking-hours", hours, http.StatusOK, nil)
+
+	b := a.book(learner, c, startsAt)
+	if b.StartsAtEpochMs != startsAt {
+		t.Errorf("booked = %+v", b)
+	}
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested once it is booked = %v", got)
+	}
+
+	// A coach who cancels it can't make it, until they suggest it again.
+	a.do(c, "POST", "/bookings/"+b.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested once the coach cancelled = %v", got)
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+	again := a.book(learner, c, startsAt)
+	a.do(learner, "POST", "/bookings/"+again.ID+"/cancel", obj{"reason": ""}, http.StatusOK, nil)
+	if got := suggested(learner); !slices.Equal(got, []int64{startsAt}) {
+		t.Errorf("suggested once the learner cancelled = %v", got)
+	}
 }
 
 func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {
