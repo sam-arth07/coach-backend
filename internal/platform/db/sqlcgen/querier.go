@@ -296,6 +296,12 @@ type Querier interface {
 	SetPracticeTaskDone(ctx context.Context, arg SetPracticeTaskDoneParams) (PracticeTask, error)
 	// Saves nothing, and unchanged is false, if the review no longer says what the coach read.
 	SetReviewReply(ctx context.Context, arg SetReviewReplyParams) (SetReviewReplyRow, error)
+	// Someone who learns already has given their name and photo. Without a price the
+	// coach isn't listed yet.
+	StartCoachProfile(ctx context.Context, userID uuid.UUID) error
+	// Someone who coaches already has given their name and photo. "Coach" is what
+	// the app calls a coach who hasn't.
+	StartCoacheeProfile(ctx context.Context, userID uuid.UUID) error
 	// Removes the alerts about these coaches, so nobody is told twice.
 	TakeFreeTimeAlerts(ctx context.Context, coachIds []uuid.UUID) ([]TakeFreeTimeAlertsRow, error)
 	UnsaveCoach(ctx context.Context, arg UnsaveCoachParams) error

@@ -43,6 +43,20 @@ func (q *Queries) GetCoacheeProfile(ctx context.Context, userID uuid.UUID) (Coac
 	return i, err
 }
 
+const startCoacheeProfile = `-- name: StartCoacheeProfile :exec
+INSERT INTO coachee_profiles (user_id, name, photo_ref)
+SELECT cp.user_id, cp.name, cp.photo_ref FROM coach_profiles cp
+WHERE cp.user_id = $1 AND btrim(cp.name) NOT IN ('', 'Coach')
+ON CONFLICT (user_id) DO NOTHING
+`
+
+// Someone who coaches already has given their name and photo. "Coach" is what
+// the app calls a coach who hasn't.
+func (q *Queries) StartCoacheeProfile(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, startCoacheeProfile, userID)
+	return err
+}
+
 const upsertCoacheeProfile = `-- name: UpsertCoacheeProfile :one
 INSERT INTO coachee_profiles (user_id, name, photo_ref, location, goal)
 VALUES ($1, $2, $3, $4, COALESCE($5::text, ''))

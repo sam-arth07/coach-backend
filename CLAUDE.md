@@ -76,6 +76,8 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   booking. The learner is notified of the first version only. `GET /bookings/{id}/earlier-summaries` has those of
   the pair's sessions before this one, so both can look up what was agreed last time. It is not the private note about a learner, which is in `internal/learner`.
   `GET /me/progress?as=&timeZone=` adds up what someone achieved on either side: sessions that took place, their time, people and weeks in a row.
+- Someone who takes on their second role keeps the name and photo of their first: `POST /me/role` starts the other profile
+  with them (`auth.ProfileStarter`), so the app doesn't ask again. After that the two profiles are separate.
 - `DELETE /me` (`internal/account`) deletes an account. The `users` row stays with `deleted_at` set and nothing
   personal in it, so the other person keeps the conversation, past sessions and ratings, shown as "Deleted account".
   Upcoming sessions are cancelled with a chat message. So `ON DELETE CASCADE` on users never fires: a package that

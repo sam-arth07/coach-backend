@@ -1,20 +1,29 @@
 package auth
 
 import (
+	"context"
 	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
+	"github.com/google/uuid"
 
 	"coach-backend/internal/platform/apierror"
 )
 
-type Handler struct {
-	repo *Repository
+// ProfileStarter starts the profile of someone who takes on a role. The packages
+// of the profiles implement it.
+type ProfileStarter interface {
+	StartProfile(ctx context.Context, userID uuid.UUID) error
 }
 
-func NewHandler(repo *Repository) *Handler {
-	return &Handler{repo: repo}
+type Handler struct {
+	repo     *Repository
+	profiles map[string]ProfileStarter
+}
+
+func NewHandler(repo *Repository, coaches, coachees ProfileStarter) *Handler {
+	return &Handler{repo: repo, profiles: map[string]ProfileStarter{"COACH": coaches, "COACHEE": coachees}}
 }
 
 func (h *Handler) RegisterRoutes(mux chi.Router) {
@@ -61,6 +70,11 @@ func (h *Handler) addRole(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	// Before the role: the app doesn't add a role again that the account has.
+	if err := h.profiles[req.Role].StartProfile(r.Context(), u.ID); err != nil {
+		apierror.Write(w, r, err)
+		return
+	}
 	if err := h.repo.AddRole(r.Context(), u.ID, req.Role); err != nil {
 		apierror.Write(w, r, err)
 		return

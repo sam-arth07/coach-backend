@@ -1040,6 +1040,20 @@ func (q *Queries) SearchCoaches(ctx context.Context, arg SearchCoachesParams) ([
 	return items, nil
 }
 
+const startCoachProfile = `-- name: StartCoachProfile :exec
+INSERT INTO coach_profiles (user_id, name, photo_ref)
+SELECT cop.user_id, cop.name, cop.photo_ref FROM coachee_profiles cop
+WHERE cop.user_id = $1 AND btrim(cop.name) <> ''
+ON CONFLICT (user_id) DO NOTHING
+`
+
+// Someone who learns already has given their name and photo. Without a price the
+// coach isn't listed yet.
+func (q *Queries) StartCoachProfile(ctx context.Context, userID uuid.UUID) error {
+	_, err := q.db.Exec(ctx, startCoachProfile, userID)
+	return err
+}
+
 const unsaveCoach = `-- name: UnsaveCoach :exec
 DELETE FROM saved_coaches WHERE coachee_user_id = $1 AND coach_user_id = $2
 `
