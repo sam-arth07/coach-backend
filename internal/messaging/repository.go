@@ -471,6 +471,16 @@ func (r *Repository) AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID
 	return err
 }
 
+// SendCoachMessage is AddCoachMessage for a transaction that begins with it. It
+// locks both accounts before the conversation, like deleting one does, and
+// refuses when one is gone.
+func (r *Repository) SendCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error {
+	if err := refuseDeleted(ctx, r.q.WithTx(tx), coachUserID, coacheeUserID); err != nil {
+		return err
+	}
+	return r.AddCoachMessage(ctx, tx, coachUserID, coacheeUserID, text)
+}
+
 // addCoacheeMessage finds or creates the pair's single thread and appends text
 // to it. UNIQUE (coach_user_id, coachee_user_id) is what prevents a forked
 // thread: a concurrent first message blocks on the insert until the other

@@ -299,6 +299,7 @@ type Querier interface {
 	// Repeating it keeps the time it was first noted. Leaves updated_at alone, which
 	// MarkReminded takes for the learner's last change. A cancelled session
 	// can't become paid, but the note can be taken back once the money was returned.
+	// One that isn't paid isn't prepaid either, so cancelling it gives nothing back.
 	SetBookingPaid(ctx context.Context, arg SetBookingPaidParams) (int64, error)
 	// Only for a session that has started. is_first is false when it had a summary
 	// already. Leaves updated_at alone, like SetBookingPaid.
