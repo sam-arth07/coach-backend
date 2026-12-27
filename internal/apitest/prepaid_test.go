@@ -90,7 +90,16 @@ func TestBookingsUseUpPrepaidSessions(t *testing.T) {
 		left(2)
 	}
 
-	a.do(c, "PUT", path, obj{"sessions": 1, "was": 2}, http.StatusOK, nil)
+	// One that the coach says isn't paid after all doesn't count as prepaid any more.
+	refunded := a.book(learner, c, free[2])
+	var unpaid booking.Booking
+	a.do(c, "PUT", "/bookings/"+refunded.ID+"/paid", obj{"paid": false}, http.StatusOK, &unpaid)
+	if unpaid.Paid || unpaid.Prepaid {
+		t.Errorf("not paid after all = %+v", unpaid)
+	}
+	a.do(c, "POST", "/bookings/"+refunded.ID+"/cancel", nil, http.StatusOK, nil)
+	left(1)
+
 	a.book(learner, c, free[2])
 	left(0)
 	if last := a.book(learner, c, free[3]); last.Paid || last.Prepaid {
@@ -176,4 +185,26 @@ func TestPrepaidSessionsGoWithEitherAccount(t *testing.T) {
 		t.Errorf("%d left with a deleted account", got)
 	}
 	a.wantCode(c, "PUT", path, obj{"sessions": 2}, http.StatusConflict, "ACCOUNT_DELETED")
+}
+
+func TestPrepaidSessionsOfAnAccountThatIsDeletedAtTheSameMoment(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	free := a.slots(c)
+	for i := range 8 {
+		learner := a.newLearner("Ravi")
+		b := a.book(learner, c, free[i])
+		path := "/me/learners/" + b.ThreadID + "/prepaid-sessions"
+		var set, deleted int
+		var wg sync.WaitGroup
+		wg.Go(func() { set = a.request(c, "PUT", path, obj{"sessions": 5}).Code })
+		wg.Go(func() { deleted = a.request(learner, "DELETE", "/me", nil).Code })
+		wg.Wait()
+		if deleted != http.StatusNoContent || (set != http.StatusOK && set != http.StatusConflict) {
+			t.Fatalf("round %d: deleting answered %d, setting %d", i, deleted, set)
+		}
+		if got := a.learnerOf(c, b.ThreadID).PrepaidSessions; got != 0 {
+			t.Errorf("round %d: %d left with a deleted account", i, got)
+		}
+	}
 }

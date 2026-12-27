@@ -28,6 +28,9 @@ type Inbox interface {
 	// refuses to when the coach paused new coachees.
 	AddCoacheeMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
 	AddCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
+	// SendCoachMessage is AddCoachMessage for a transaction that begins with it.
+	// It refuses when either account was deleted, and none can be until the end.
+	SendCoachMessage(ctx context.Context, tx pgx.Tx, coachUserID, coacheeUserID uuid.UUID, text string) error
 }
 
 // SessionDays keeps the days on the coach's public profile the same as the

@@ -89,7 +89,7 @@ func (r *Repository) SetPrepaid(ctx context.Context, coachID, threadID uuid.UUID
 		return nil
 	}
 	err = r.inTx(ctx, func(tx pgx.Tx, q *sqlcgen.Queries) error {
-		if err := r.inbox.AddCoachMessage(ctx, tx, coachID, now.CoacheeUserID, prepaidMessage(sessions)); err != nil {
+		if err := r.inbox.SendCoachMessage(ctx, tx, coachID, now.CoacheeUserID, prepaidMessage(sessions)); err != nil {
 			return fmt.Errorf("tell the learner: %w", err)
 		}
 		now, err := q.GetPrepaidSessions(ctx, key)
