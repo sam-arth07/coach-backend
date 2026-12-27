@@ -61,6 +61,10 @@ type Coach struct {
 	// AcceptingRequests is false for a coach who paused new coachees. Lists
 	// leave such coaches out, so only GET /coaches/{id} can return false.
 	AcceptingRequests bool `json:"acceptingRequests"`
+	// SessionsDone counts the sessions booked in the app that took place, and
+	// PeopleCoached the different people they were with.
+	SessionsDone  int `json:"sessionsDone"`
+	PeopleCoached int `json:"peopleCoached"`
 }
 
 // CoachProfile is the signed-in coach's own editable profile — edit-oriented

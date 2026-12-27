@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"coach-backend/internal/booking"
+	"coach-backend/internal/coach"
 )
 
 func TestProgressCountsWhatTookPlace(t *testing.T) {
@@ -64,6 +65,13 @@ func TestProgressCountsWhatTookPlace(t *testing.T) {
 	move(a.book(other, c, free[6]).ID, weeksAgo(1).Add(3*time.Hour), time.Hour)
 	want(c, "coach", booking.Progress{Sessions: 6, Minutes: 255, People: 2, WeeksInARow: 4, HadSessionThisWeek: true})
 	want(other, "coachee", booking.Progress{Sessions: 1, Minutes: 60, People: 1, WeeksInARow: 1})
+
+	// Anyone looking for a coach sees the same count.
+	var page coach.Coach
+	a.do(nil, "GET", "/coaches/"+c.id.String(), nil, http.StatusOK, &page)
+	if page.SessionsDone != 6 || page.PeopleCoached != 2 {
+		t.Fatalf("coach page counts %d sessions with %d people, want 6 with 2", page.SessionsDone, page.PeopleCoached)
+	}
 
 	a.do(learner, "GET", "/me/progress?as=coach&timeZone=UTC", nil, http.StatusForbidden, nil)
 	for _, query := range []string{"", "?as=coachee", "?as=coachee&timeZone=Local", "?as=coachee&timeZone=Mars/Base", "?as=both&timeZone=UTC"} {

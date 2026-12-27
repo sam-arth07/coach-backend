@@ -39,6 +39,9 @@ type Querier interface {
 	CountPracticeTasks(ctx context.Context, threadID uuid.UUID) (CountPracticeTasksRow, error)
 	CountReviewsByCoach(ctx context.Context, coachUserID uuid.UUID) (int64, error)
 	CountSearchCoaches(ctx context.Context, query string) (int64, error)
+	// Sessions that took place, and with how many different people. Coaches
+	// without one have no row.
+	CountSessionsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CountSessionsByCoachIDsRow, error)
 	CountThreadsAsCoach(ctx context.Context, arg CountThreadsAsCoachParams) (int64, error)
 	CountThreadsAsCoachee(ctx context.Context, arg CountThreadsAsCoacheeParams) (int64, error)
 	CountUpcomingBookings(ctx context.Context, arg CountUpcomingBookingsParams) (int64, error)
