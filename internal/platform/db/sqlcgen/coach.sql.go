@@ -51,6 +51,40 @@ func (q *Queries) CountSearchCoaches(ctx context.Context, query string) (int64, 
 	return count, err
 }
 
+const countSessionsByCoachIDs = `-- name: CountSessionsByCoachIDs :many
+SELECT coach_user_id, count(*)::int AS sessions, count(DISTINCT coachee_user_id)::int AS people FROM bookings
+WHERE coach_user_id = ANY($1::uuid[]) AND status = 'CONFIRMED' AND ends_at <= now()
+GROUP BY coach_user_id
+`
+
+type CountSessionsByCoachIDsRow struct {
+	CoachUserID uuid.UUID `json:"coach_user_id"`
+	Sessions    int32     `json:"sessions"`
+	People      int32     `json:"people"`
+}
+
+// Sessions that took place, and with how many different people. Coaches
+// without one have no row.
+func (q *Queries) CountSessionsByCoachIDs(ctx context.Context, coachUserIds []uuid.UUID) ([]CountSessionsByCoachIDsRow, error) {
+	rows, err := q.db.Query(ctx, countSessionsByCoachIDs, coachUserIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CountSessionsByCoachIDsRow
+	for rows.Next() {
+		var i CountSessionsByCoachIDsRow
+		if err := rows.Scan(&i.CoachUserID, &i.Sessions, &i.People); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const deleteCertifications = `-- name: DeleteCertifications :exec
 DELETE FROM certifications WHERE coach_user_id = $1
 `

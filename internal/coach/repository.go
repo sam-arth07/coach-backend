@@ -248,6 +248,10 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 	if err != nil {
 		return nil, fmt.Errorf("list review ratings: %w", err)
 	}
+	sessions, err := r.q.CountSessionsByCoachIDs(ctx, ids)
+	if err != nil {
+		return nil, fmt.Errorf("count sessions: %w", err)
+	}
 
 	mediaByCoach := map[uuid.UUID][]string{}
 	for _, m := range media {
@@ -282,6 +286,11 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 		ratingCountByCoach[rr.CoachUserID]++
 	}
 
+	sessionsByCoach := map[uuid.UUID]sqlcgen.CountSessionsByCoachIDsRow{}
+	for _, s := range sessions {
+		sessionsByCoach[s.CoachUserID] = s
+	}
+
 	out := make([]Coach, 0, len(cores))
 	for _, core := range cores {
 		var rating *float64
@@ -314,6 +323,8 @@ func (r *Repository) assembleCoaches(ctx context.Context, cores []coreFields) ([
 			VerificationStatus: core.VerificationStatus,
 			ResponsiveTier:     core.ResponsiveTier,
 			AcceptingRequests:  core.AcceptingRequests,
+			SessionsDone:       int(sessionsByCoach[core.UserID].Sessions),
+			PeopleCoached:      int(sessionsByCoach[core.UserID].People),
 		})
 	}
 	return out, nil

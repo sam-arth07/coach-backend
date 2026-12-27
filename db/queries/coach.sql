@@ -342,3 +342,10 @@ DELETE FROM saved_coaches WHERE coachee_user_id = $1 AND coach_user_id = $2;
 -- name: DeleteSavedCoachesOf :exec
 -- Both what someone saved and who saved them.
 DELETE FROM saved_coaches WHERE coachee_user_id = $1 OR coach_user_id = $1;
+
+-- name: CountSessionsByCoachIDs :many
+-- Sessions that took place, and with how many different people. Coaches
+-- without one have no row.
+SELECT coach_user_id, count(*)::int AS sessions, count(DISTINCT coachee_user_id)::int AS people FROM bookings
+WHERE coach_user_id = ANY(sqlc.arg('coach_user_ids')::uuid[]) AND status = 'CONFIRMED' AND ends_at <= now()
+GROUP BY coach_user_id;
