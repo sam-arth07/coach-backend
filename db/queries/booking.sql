@@ -167,6 +167,18 @@ UPDATE bookings
 SET paid_at = CASE WHEN sqlc.arg('paid')::boolean THEN COALESCE(paid_at, now()) END
 WHERE id = sqlc.arg('id') AND (status = 'CONFIRMED' OR NOT sqlc.arg('paid')::boolean);
 
+-- name: SetBookingNote :one
+-- Only for a session that is still ahead. is_changed is false when it said the
+-- same before. Leaves updated_at alone, like SetBookingPaid.
+WITH before AS (
+    SELECT o.id, o.note FROM bookings o
+    WHERE o.id = sqlc.arg('id') AND o.status = 'CONFIRMED' AND o.starts_at > now()
+    FOR UPDATE
+)
+UPDATE bookings b SET note = sqlc.arg('note')
+FROM before WHERE b.id = before.id
+RETURNING (before.note <> sqlc.arg('note'))::boolean AS is_changed;
+
 -- name: SetBookingSummary :one
 -- Only for a session that has started. is_first is false when it had a summary
 -- already. Leaves updated_at alone, like SetBookingPaid.

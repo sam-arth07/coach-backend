@@ -30,6 +30,8 @@ type Notifier interface {
 	// SessionOff takes back the reminders for the time in b, which was cancelled
 	// or moved away from.
 	SessionOff(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
+	// NoteChanged tells the coach what the learner wants them to know now.
+	NoteChanged(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
 	// SummaryWritten tells the learner about a summary.
 	SummaryWritten(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error
 }

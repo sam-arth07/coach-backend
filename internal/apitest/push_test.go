@@ -241,6 +241,45 @@ func TestReviewsAndAnswersNotifyTheOtherSide(t *testing.T) {
 	expect()
 }
 
+func TestLearnerChangesTheirNoteBeforeTheSession(t *testing.T) {
+	a := newAPI(t)
+	c, learner, stranger := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Zoya")
+	free := a.slots(c)
+	b, off := a.book(learner, c, free[0]), a.book(learner, c, free[1])
+	path := "/bookings/" + b.ID + "/note"
+	a.registerDevice(c, "coach-phone")
+	a.sentPushes()
+
+	note := func() string {
+		var seen booking.Booking
+		a.do(c, "GET", "/bookings/"+b.ID, nil, http.StatusOK, &seen)
+		return seen.Note
+	}
+	a.do(learner, "PUT", path, obj{"note": " My knee hurts \n"}, http.StatusOK, nil)
+	if got := a.sentPushes(); note() != "My knee hurts" || len(got) != 1 || got[0].Data["bookingId"] != b.ID || got[0].Body != "My knee hurts" {
+		t.Errorf("note = %q, notifications = %+v", note(), got)
+	}
+	// Saying the same again or removing it is no news.
+	a.do(learner, "PUT", path, obj{"note": "My knee hurts"}, http.StatusOK, nil)
+	a.do(learner, "PUT", path, obj{"note": ""}, http.StatusOK, nil)
+	if got := a.sentPushes(); note() != "" || len(got) != 0 {
+		t.Errorf("note = %q, notifications = %+v", note(), got)
+	}
+
+	a.do(learner, "PUT", path, obj{}, http.StatusUnprocessableEntity, nil)
+	a.do(learner, "PUT", path, obj{"note": strings.Repeat("é", 1001)}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "PUT", path, obj{"note": "Hi"}, http.StatusForbidden, nil)
+	a.do(stranger, "PUT", path, obj{"note": "Hi"}, http.StatusForbidden, nil)
+
+	a.do(learner, "POST", "/bookings/"+off.ID+"/cancel", nil, http.StatusOK, nil)
+	a.wantCode(learner, "PUT", "/bookings/"+off.ID+"/note", obj{"note": "Hi"}, http.StatusConflict, "SESSION_STARTED")
+	if _, err := a.pool.Exec(t.Context(),
+		`UPDATE bookings SET starts_at = now() - interval '1 minute' WHERE id = $1`, b.ID); err != nil {
+		t.Fatal(err)
+	}
+	a.wantCode(learner, "PUT", path, obj{"note": "Hi"}, http.StatusConflict, "SESSION_STARTED")
+}
+
 func TestCoachSummarizesASession(t *testing.T) {
 	a := newAPI(t)
 	c, learner, stranger := a.newBookableCoach(), a.newLearner("Ravi"), a.newLearner("Zoya")

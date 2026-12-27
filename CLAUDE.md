@@ -71,6 +71,7 @@ which is what makes a coach listable. Rules that aren't obvious from a single pa
   The coach can note that a session was paid (`PUT /bookings/{id}/paid`), and both sides see it. `GET /me/earnings` adds up their
   sessions that took place, and `GET /me/bookings?as=coach&when=unpaid` lists the ones still to be paid. It is only a note: no payment is checked.
   `GET /coaches/next-free` has the first free time of every listed coach, for the lists; it works them out for all at once.
+  The learner can change the `note` they booked with until the session starts (`PUT /bookings/{id}/note`); the coach is notified, without a chat message.
   After a session has started, the coach can write a summary for the learner (`PUT /bookings/{id}/summary`), which both see on the
   booking. The learner is notified of the first version only. `GET /bookings/{id}/earlier-summaries` has those of
   the pair's sessions before this one, so both can look up what was agreed last time. It is not the private note about a learner, which is in `internal/learner`.

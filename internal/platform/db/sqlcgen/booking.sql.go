@@ -1115,6 +1115,31 @@ func (q *Queries) OpenTime(ctx context.Context, arg OpenTimeParams) error {
 	return err
 }
 
+const setBookingNote = `-- name: SetBookingNote :one
+WITH before AS (
+    SELECT o.id, o.note FROM bookings o
+    WHERE o.id = $2 AND o.status = 'CONFIRMED' AND o.starts_at > now()
+    FOR UPDATE
+)
+UPDATE bookings b SET note = $1
+FROM before WHERE b.id = before.id
+RETURNING (before.note <> $1)::boolean AS is_changed
+`
+
+type SetBookingNoteParams struct {
+	Note string    `json:"note"`
+	ID   uuid.UUID `json:"id"`
+}
+
+// Only for a session that is still ahead. is_changed is false when it said the
+// same before. Leaves updated_at alone, like SetBookingPaid.
+func (q *Queries) SetBookingNote(ctx context.Context, arg SetBookingNoteParams) (bool, error) {
+	row := q.db.QueryRow(ctx, setBookingNote, arg.Note, arg.ID)
+	var is_changed bool
+	err := row.Scan(&is_changed)
+	return is_changed, err
+}
+
 const setBookingPaid = `-- name: SetBookingPaid :execrows
 UPDATE bookings
 SET paid_at = CASE WHEN $1::boolean THEN COALESCE(paid_at, now()) END
