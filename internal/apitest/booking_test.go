@@ -3,6 +3,7 @@ package apitest
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -379,6 +380,42 @@ func TestCoachTakesADayOffAndCancelsItsSessions(t *testing.T) {
 	}
 	a.do(ravi, "PUT", path, nil, http.StatusForbidden, nil)
 	a.do(a.newCoach(), "PUT", path, nil, http.StatusNotFound, nil)
+}
+
+func TestNobodyGetsASessionOnADayTakenOffAtTheSameMoment(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	perDay := map[string][]int64{}
+	for _, slot := range a.slots(c) {
+		day := time.UnixMilli(slot).In(kolkata).Format(time.DateOnly)
+		perDay[day] = append(perDay[day], slot)
+	}
+	learners := []*user{a.newLearner("Ravi"), a.newLearner("Meera"), a.newLearner("Zoya")}
+	mover := a.newLearner("Asha")
+	last := slices.Max(slices.Collect(maps.Keys(perDay)))
+	moving := a.book(mover, c, perDay[last][0])
+	for i := range 8 {
+		day := time.Now().In(kolkata).AddDate(0, 0, 2+i).Format(time.DateOnly)
+		var wg sync.WaitGroup
+		for j, learner := range learners {
+			wg.Go(func() { a.request(learner, "POST", "/bookings", bookingBody(c, perDay[day][j])) })
+		}
+		wg.Go(func() {
+			a.request(mover, "POST", "/bookings/"+moving.ID+"/move", obj{"startsAtEpochMs": perDay[day][3]})
+		})
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		a.do(c, "PUT", "/me/days-off/"+day, nil, http.StatusOK, nil)
+		wg.Wait()
+		for _, b := range a.bookings(c, "coach", "upcoming") {
+			if time.UnixMilli(b.StartsAtEpochMs).In(kolkata).Format(time.DateOnly) == day {
+				t.Fatalf("round %d: %+v is on the day off", i, b)
+			}
+		}
+	}
 }
 
 func TestLearnerMovesASession(t *testing.T) {

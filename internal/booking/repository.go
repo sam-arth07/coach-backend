@@ -471,8 +471,8 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		if int(upcoming)+1+len(req.later) > maxUpcomingPerCoach {
 			return errTooMany
 		}
-		if err := q.LockBookingCalendar(ctx, req.coachID); err != nil {
-			return fmt.Errorf("lock calendar: %w", err)
+		if err := lockOpenDays(ctx, q, req.coachID, s.loc, append([]time.Time{req.startsAt}, req.later...)...); err != nil {
+			return err
 		}
 		id, err = insertBooking(ctx, q, req, s, mode, req.startsAt, req.requestID)
 		if isOverlap(err) {
@@ -501,6 +501,29 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 	}
 	b, err = r.Get(ctx, id)
 	return b, created, err
+}
+
+// lockOpenDays locks the coach's calendar and checks that they haven't taken one
+// of the days off since the free times were looked up. TakeDayOff has the same
+// lock, so after this the session is there before it looks for the ones to cancel.
+func lockOpenDays(ctx context.Context, q *sqlcgen.Queries, coachID uuid.UUID, loc *time.Location, starts ...time.Time) error {
+	if err := q.LockBookingCalendar(ctx, coachID); err != nil {
+		return fmt.Errorf("lock calendar: %w", err)
+	}
+	daysOff, err := q.ListDaysOff(ctx, coachID)
+	if err != nil {
+		return fmt.Errorf("list days off: %w", err)
+	}
+	for i, start := range starts {
+		if !slices.Contains(daysOff, start.In(loc).Format(time.DateOnly)) {
+			continue
+		}
+		if i > 0 {
+			return errLaterSlotTaken
+		}
+		return errSlotTaken
+	}
+	return nil
 }
 
 func insertBooking(ctx context.Context, q *sqlcgen.Queries, req request, s *schedule, mode string, startsAt time.Time, requestID *uuid.UUID) (uuid.UUID, error) {
@@ -628,8 +651,8 @@ func (r *Repository) move(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, b 
 	if err := r.inbox.AddCoacheeMessage(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
 		return fmt.Errorf("tell the coach: %w", err)
 	}
-	if err := q.LockBookingCalendar(ctx, b.CoachUserID); err != nil {
-		return fmt.Errorf("lock calendar: %w", err)
+	if err := lockOpenDays(ctx, q, b.CoachUserID, s.loc, startsAt); err != nil {
+		return err
 	}
 	changed, err := q.MoveBooking(ctx, sqlcgen.MoveBookingParams{
 		ID: b.ID, StartsAt: timestamp(startsAt), EndsAt: timestamp(startsAt.Add(s.length)), MovedFrom: b.StartsAt,
