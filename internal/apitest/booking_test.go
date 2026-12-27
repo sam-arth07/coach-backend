@@ -773,6 +773,26 @@ func TestCoachSuggestsATimeOutsideTheirHours(t *testing.T) {
 	if got := suggested(learner); !slices.Equal(got, []int64{startsAt}) {
 		t.Errorf("suggested once the learner cancelled = %v", got)
 	}
+
+	// The coach can take it back, once.
+	withdrawal := obj{"withdrawnStartsAtEpochMs": startsAt, "requestId": uuid.NewString()}
+	a.do(learner, "POST", path, withdrawal, http.StatusForbidden, nil)
+	a.do(c, "POST", path, obj{"withdrawnStartsAtEpochMs": startsAt, "text": "Sorry"}, http.StatusUnprocessableEntity, nil)
+	a.do(c, "POST", path, withdrawal, http.StatusCreated, nil)
+	a.do(c, "POST", path, withdrawal, http.StatusOK, nil)
+	a.wantCode(c, "POST", path, obj{"withdrawnStartsAtEpochMs": startsAt}, http.StatusConflict, "NOT_SUGGESTED")
+	msgs := a.messagesAfter(learner, th.ID, "")
+	last := msgs[len(msgs)-1]
+	if last.WithdrawnStartsAtEpochMs == nil || *last.WithdrawnStartsAtEpochMs != startsAt || !strings.HasSuffix(last.Text, " IST doesn't work for me after all.") {
+		t.Errorf("learner sees %+v", last)
+	}
+	if got := suggested(learner); len(got) != 0 {
+		t.Errorf("suggested once it was taken back = %v", got)
+	}
+	a.wantCode(learner, "POST", "/bookings", bookingBody(c, startsAt), http.StatusConflict, "SLOT_TAKEN")
+	a.do(c, "POST", path, obj{"suggestedStartsAtEpochMs": startsAt}, http.StatusCreated, nil)
+	a.book(learner, c, startsAt)
+	a.wantCode(c, "POST", path, obj{"withdrawnStartsAtEpochMs": startsAt}, http.StatusConflict, "NOT_SUGGESTED")
 }
 
 func TestOnlineSessionsHaveTheCoachesMeetingLink(t *testing.T) {

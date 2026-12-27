@@ -175,6 +175,7 @@ type Message struct {
 	RequestID         pgtype.UUID        `json:"request_id"`
 	PhotoKey          *string            `json:"photo_key"`
 	SuggestedStartsAt pgtype.Timestamptz `json:"suggested_starts_at"`
+	WithdrawnStartsAt pgtype.Timestamptz `json:"withdrawn_starts_at"`
 }
 
 type PracticeTask struct {

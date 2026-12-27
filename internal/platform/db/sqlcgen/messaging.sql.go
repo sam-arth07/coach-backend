@@ -110,7 +110,7 @@ func (q *Queries) GetCoachThreadStats(ctx context.Context, coachUserID uuid.UUID
 }
 
 const getMessageByRequestID = `-- name: GetMessageByRequestID :one
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at, withdrawn_starts_at FROM messages WHERE thread_id = $1 AND sender_is_coach = $2 AND request_id = $3
 `
 
 type GetMessageByRequestIDParams struct {
@@ -132,6 +132,7 @@ func (q *Queries) GetMessageByRequestID(ctx context.Context, arg GetMessageByReq
 		&i.RequestID,
 		&i.PhotoKey,
 		&i.SuggestedStartsAt,
+		&i.WithdrawnStartsAt,
 	)
 	return i, err
 }
@@ -255,10 +256,10 @@ func (q *Queries) HasCoachReply(ctx context.Context, threadID uuid.UUID) (bool, 
 }
 
 const insertMessage = `-- name: InsertMessage :one
-INSERT INTO messages (thread_id, sender_is_coach, text, request_id, photo_key, suggested_starts_at, sent_at)
-VALUES ($1, $2, $3, $4, $5, $6, clock_timestamp())
+INSERT INTO messages (thread_id, sender_is_coach, text, request_id, photo_key, suggested_starts_at, withdrawn_starts_at, sent_at)
+VALUES ($1, $2, $3, $4, $5, $6, $7, clock_timestamp())
 ON CONFLICT (thread_id, sender_is_coach, request_id) DO NOTHING
-RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at
+RETURNING id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at, withdrawn_starts_at
 `
 
 type InsertMessageParams struct {
@@ -268,6 +269,7 @@ type InsertMessageParams struct {
 	RequestID         pgtype.UUID        `json:"request_id"`
 	PhotoKey          *string            `json:"photo_key"`
 	SuggestedStartsAt pgtype.Timestamptz `json:"suggested_starts_at"`
+	WithdrawnStartsAt pgtype.Timestamptz `json:"withdrawn_starts_at"`
 }
 
 // clock_timestamp(), not now(): the transaction may have waited for the lock.
@@ -280,6 +282,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		arg.RequestID,
 		arg.PhotoKey,
 		arg.SuggestedStartsAt,
+		arg.WithdrawnStartsAt,
 	)
 	var i Message
 	err := row.Scan(
@@ -292,6 +295,7 @@ func (q *Queries) InsertMessage(ctx context.Context, arg InsertMessageParams) (M
 		&i.RequestID,
 		&i.PhotoKey,
 		&i.SuggestedStartsAt,
+		&i.WithdrawnStartsAt,
 	)
 	return i, err
 }
@@ -316,7 +320,7 @@ func (q *Queries) InsertThreadIfNotExists(ctx context.Context, arg InsertThreadI
 }
 
 const listMessagesAfter = `-- name: ListMessagesAfter :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at, withdrawn_starts_at FROM messages WHERE thread_id = $1 AND seq > $2 ORDER BY seq
 `
 
 type ListMessagesAfterParams struct {
@@ -343,6 +347,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 			&i.RequestID,
 			&i.PhotoKey,
 			&i.SuggestedStartsAt,
+			&i.WithdrawnStartsAt,
 		); err != nil {
 			return nil, err
 		}
@@ -355,7 +360,7 @@ func (q *Queries) ListMessagesAfter(ctx context.Context, arg ListMessagesAfterPa
 }
 
 const listMessagesByThread = `-- name: ListMessagesByThread :many
-SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at FROM messages WHERE thread_id = $1 ORDER BY seq
+SELECT id, thread_id, sender_is_coach, text, sent_at, seq, request_id, photo_key, suggested_starts_at, withdrawn_starts_at FROM messages WHERE thread_id = $1 ORDER BY seq
 `
 
 func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) ([]Message, error) {
@@ -377,6 +382,7 @@ func (q *Queries) ListMessagesByThread(ctx context.Context, threadID uuid.UUID) 
 			&i.RequestID,
 			&i.PhotoKey,
 			&i.SuggestedStartsAt,
+			&i.WithdrawnStartsAt,
 		); err != nil {
 			return nil, err
 		}

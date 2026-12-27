@@ -43,6 +43,10 @@ type QueryMessage struct {
 	// SuggestedStartsAtEpochMs is set when the coach proposes a session at that
 	// time. It may have been booked since. Text says the same in words.
 	SuggestedStartsAtEpochMs *int64 `json:"suggestedStartsAtEpochMs"`
+	// WithdrawnStartsAtEpochMs is set when the coach takes back what they
+	// suggested before for that time. A message of its own, so that an open chat,
+	// which only gets what is new, learns of it.
+	WithdrawnStartsAtEpochMs *int64 `json:"withdrawnStartsAtEpochMs"`
 	SentAtEpochMs            int64  `json:"sentAtEpochMs"`
 }
 
