@@ -43,7 +43,7 @@ func (r *Repository) TakeDayOff(ctx context.Context, coachID uuid.UUID, date tim
 			if b.CoachUserID != coachID || b.StartsAt.Time.In(loc).Format(time.DateOnly) != day {
 				continue
 			}
-			wasCancelled, err := r.cancelIfAhead(ctx, tx, b, true, reason)
+			wasCancelled, err := r.cancelIfAhead(ctx, tx, b, true, reason, false)
 			if err != nil {
 				return err
 			}

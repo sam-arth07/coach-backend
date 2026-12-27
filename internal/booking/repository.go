@@ -735,7 +735,7 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 		return fmt.Errorf("list bookings: %w", err)
 	}
 	for _, b := range bookings {
-		if _, err := r.cancelIfAhead(ctx, tx, b, b.CoachUserID == userID, "This account was deleted."); err != nil {
+		if _, err := r.cancelIfAhead(ctx, tx, b, b.CoachUserID == userID, "This account was deleted.", true); err != nil {
 			return err
 		}
 	}
@@ -750,8 +750,9 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 
 // cancelIfAhead cancels one of several bookings, and gives false for one that has
 // just started or was cancelled by the other side. The savepoint takes back the
-// chat message about that one.
-func (r *Repository) cancelIfAhead(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool, reason string) (bool, error) {
+// chat message about that one. Unless evenIfMoved, it also skips one that the
+// learner has moved to another time since b was read.
+func (r *Repository) cancelIfAhead(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool, reason string, evenIfMoved bool) (bool, error) {
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
 		return false, fmt.Errorf("begin savepoint: %w", err)
@@ -763,6 +764,16 @@ func (r *Repository) cancelIfAhead(ctx context.Context, tx pgx.Tx, b sqlcgen.Boo
 	}
 	if err != nil {
 		return false, err
+	}
+	if !evenIfMoved {
+		// Cancelling locked the conversation, which a move does first, so it is final now.
+		after, err := r.q.WithTx(savepoint).GetBooking(ctx, b.ID)
+		if err != nil {
+			return false, fmt.Errorf("get booking: %w", err)
+		}
+		if !after.StartsAt.Time.Equal(b.StartsAt.Time) {
+			return false, nil
+		}
 	}
 	if err := savepoint.Commit(ctx); err != nil {
 		return false, fmt.Errorf("release savepoint: %w", err)

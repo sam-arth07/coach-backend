@@ -418,6 +418,40 @@ func TestNobodyGetsASessionOnADayTakenOffAtTheSameMoment(t *testing.T) {
 	}
 }
 
+func TestDayOffLeavesASessionThatIsMovedAwayAtTheSameMoment(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := a.slots(c)
+	to := slots[len(slots)-1]
+	for i := range 8 {
+		day := time.Now().In(kolkata).AddDate(0, 0, 2+i).Format(time.DateOnly)
+		from := slots[slices.IndexFunc(slots, func(ms int64) bool {
+			return time.UnixMilli(ms).In(kolkata).Format(time.DateOnly) == day
+		})]
+		b := a.book(learner, c, from)
+		var moved int
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			moved = a.request(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": to}).Code
+		})
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		a.do(c, "PUT", "/me/days-off/"+day, nil, http.StatusOK, nil)
+		wg.Wait()
+		var after booking.Booking
+		a.do(learner, "GET", "/bookings/"+b.ID, nil, http.StatusOK, &after)
+		if (moved == http.StatusOK) != (after.Status == "CONFIRMED") {
+			t.Fatalf("round %d: moving gave %d, but the session is %+v", i, moved, after)
+		}
+		if after.Status == "CONFIRMED" {
+			a.do(learner, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+		}
+	}
+}
+
 func TestLearnerMovesASession(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
