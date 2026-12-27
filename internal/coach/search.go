@@ -57,7 +57,7 @@ func searchTextOf(c Coach, categoryNames map[string]string) searchText {
 // first: those who have them in their name or subject, then by Score. So
 // "yoga for back pain" finds a yoga coach who writes about back pain, and
 // every yoga coach if none does. A typo is forgiven in a word that no coach
-// has.
+// has, but only for names and subjects: in a bio, "paint" would find "pain".
 //
 // It runs in Go over all listed coaches for the same reason as the ranking,
 // see ListCoachesForRanking.
@@ -73,10 +73,12 @@ func search(coaches []Coach, categoryNames map[string]string, query string) []Co
 		score           float64
 	}
 	matchers := make([]func(word string) bool, len(wanted))
+	hasTypo := make([]bool, len(wanted))
 	for i, w := range wanted {
 		matchers[i] = func(word string) bool { return matches(word, w) }
 		if !slices.ContainsFunc(texts, func(t searchText) bool { return t.has(matchers[i]) }) {
 			matchers[i] = func(word string) bool { return matchesWithTypo(word, w) }
+			hasTypo[i] = true
 		}
 	}
 
@@ -84,11 +86,11 @@ func search(coaches []Coach, categoryNames map[string]string, query string) []Co
 	hits := make([]hit, 0, len(coaches))
 	for i, c := range coaches {
 		h := hit{coach: c, score: Score(c, 0)}
-		for _, match := range matchers {
+		for j, match := range matchers {
 			if slices.ContainsFunc(texts[i].headline, match) {
 				h.headline++
-			}
-			if texts[i].has(match) {
+				h.found++
+			} else if !hasTypo[j] && slices.ContainsFunc(texts[i].rest, match) {
 				h.found++
 			}
 		}

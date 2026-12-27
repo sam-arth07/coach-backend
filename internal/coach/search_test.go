@@ -34,6 +34,7 @@ func TestSearch(t *testing.T) {
 		"swi":                {"Ravi Kumar"},
 		"swmming lessons":    {"Ravi Kumar"},
 		"swmming for kids":   {"Ravi Kumar"},
+		"paint online":       {"Asha", "Priya Rao", "Martha"},
 		"men's grooming":     {},
 		"kid's dance":        {"Meera"},
 		"dancing":            {"Meera"},
