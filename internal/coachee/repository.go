@@ -44,6 +44,16 @@ func (r *Repository) UpsertProfile(ctx context.Context, arg sqlcgen.UpsertCoache
 	return profile, nil
 }
 
+// StartProfile gives someone who takes this role as their second one the name and
+// photo of their other profile, so they aren't asked again. It leaves a profile
+// that exists alone.
+func (r *Repository) StartProfile(ctx context.Context, userID uuid.UUID) error {
+	if err := r.q.StartCoacheeProfile(ctx, userID); err != nil {
+		return fmt.Errorf("start coachee profile: %w", err)
+	}
+	return nil
+}
+
 // EraseUser empties the coachee profile. Part of deleting an account.
 func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID) error {
 	if err := r.q.WithTx(tx).EraseCoacheeProfile(ctx, userID); err != nil {

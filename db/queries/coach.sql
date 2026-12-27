@@ -217,6 +217,14 @@ SELECT user_id, name, photo_ref, bio, subcategory, delivery_mode, price_per_sess
        verification_status, created_at, updated_at
 FROM coach_profiles WHERE user_id = $1;
 
+-- name: StartCoachProfile :exec
+-- Someone who learns already has given their name and photo. Without a price the
+-- coach isn't listed yet.
+INSERT INTO coach_profiles (user_id, name, photo_ref)
+SELECT cop.user_id, cop.name, cop.photo_ref FROM coachee_profiles cop
+WHERE cop.user_id = $1 AND btrim(cop.name) <> ''
+ON CONFLICT (user_id) DO NOTHING;
+
 -- name: UpsertCoachProfile :one
 -- Full replace of every client-editable column (PUT semantics), except that
 -- subcategory, delivery_mode and location keep their stored value unless the

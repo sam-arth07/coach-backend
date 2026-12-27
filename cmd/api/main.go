@@ -119,7 +119,7 @@ func run() error {
 	}()
 
 	router := httpserver.NewRouter(httpserver.Options{AllowedOrigins: cfg.CORSAllowedOrigins, DB: pool},
-		auth.NewHandler(authRepo),
+		auth.NewHandler(authRepo, coachRepo, coacheeRepo),
 		account.NewHandler(accounts),
 		coach.NewHandler(coachRepo, authRepo, coach.WithFeatureFlags(flags), coach.WithCalendar(bookingRepo)),
 		coachee.NewHandler(coacheeRepo, authRepo, photoRefs),
