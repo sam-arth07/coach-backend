@@ -471,8 +471,8 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		if int(upcoming)+1+len(req.later) > maxUpcomingPerCoach {
 			return errTooMany
 		}
-		if err := q.LockBookingCalendar(ctx, req.coachID); err != nil {
-			return fmt.Errorf("lock calendar: %w", err)
+		if err := lockOpenDays(ctx, q, req.coachID, s.loc, append([]time.Time{req.startsAt}, req.later...)...); err != nil {
+			return err
 		}
 		id, err = insertBooking(ctx, q, req, s, mode, req.startsAt, req.requestID)
 		if isOverlap(err) {
@@ -501,6 +501,29 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 	}
 	b, err = r.Get(ctx, id)
 	return b, created, err
+}
+
+// lockOpenDays locks the coach's calendar and checks that they haven't taken one
+// of the days off since the free times were looked up. TakeDayOff has the same
+// lock, so after this the session is there before it looks for the ones to cancel.
+func lockOpenDays(ctx context.Context, q *sqlcgen.Queries, coachID uuid.UUID, loc *time.Location, starts ...time.Time) error {
+	if err := q.LockBookingCalendar(ctx, coachID); err != nil {
+		return fmt.Errorf("lock calendar: %w", err)
+	}
+	daysOff, err := q.ListDaysOff(ctx, coachID)
+	if err != nil {
+		return fmt.Errorf("list days off: %w", err)
+	}
+	for i, start := range starts {
+		if !slices.Contains(daysOff, start.In(loc).Format(time.DateOnly)) {
+			continue
+		}
+		if i > 0 {
+			return errLaterSlotTaken
+		}
+		return errSlotTaken
+	}
+	return nil
 }
 
 func insertBooking(ctx context.Context, q *sqlcgen.Queries, req request, s *schedule, mode string, startsAt time.Time, requestID *uuid.UUID) (uuid.UUID, error) {
@@ -628,8 +651,8 @@ func (r *Repository) move(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, b 
 	if err := r.inbox.AddCoacheeMessage(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
 		return fmt.Errorf("tell the coach: %w", err)
 	}
-	if err := q.LockBookingCalendar(ctx, b.CoachUserID); err != nil {
-		return fmt.Errorf("lock calendar: %w", err)
+	if err := lockOpenDays(ctx, q, b.CoachUserID, s.loc, startsAt); err != nil {
+		return err
 	}
 	changed, err := q.MoveBooking(ctx, sqlcgen.MoveBookingParams{
 		ID: b.ID, StartsAt: timestamp(startsAt), EndsAt: timestamp(startsAt.Add(s.length)), MovedFrom: b.StartsAt,
@@ -712,7 +735,7 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 		return fmt.Errorf("list bookings: %w", err)
 	}
 	for _, b := range bookings {
-		if err := r.cancelForDeletion(ctx, tx, b, b.CoachUserID == userID); err != nil {
+		if _, err := r.cancelIfAhead(ctx, tx, b, b.CoachUserID == userID, "This account was deleted.", true); err != nil {
 			return err
 		}
 	}
@@ -725,25 +748,37 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 	return nil
 }
 
-// cancelForDeletion skips a booking that the other side has just cancelled. The
-// savepoint takes back the chat message about it.
-func (r *Repository) cancelForDeletion(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool) error {
+// cancelIfAhead cancels one of several bookings, and gives false for one that has
+// just started or was cancelled by the other side. The savepoint takes back the
+// chat message about that one. Unless evenIfMoved, it also skips one that the
+// learner has moved to another time since b was read.
+func (r *Repository) cancelIfAhead(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool, reason string, evenIfMoved bool) (bool, error) {
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin savepoint: %w", err)
+		return false, fmt.Errorf("begin savepoint: %w", err)
 	}
 	defer savepoint.Rollback(ctx) // no-op once committed
-	err = r.cancel(ctx, savepoint, r.q.WithTx(savepoint), b, byCoach, "This account was deleted.")
+	err = r.cancel(ctx, savepoint, r.q.WithTx(savepoint), b, byCoach, reason)
 	if errors.Is(err, errStarted) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
+	}
+	if !evenIfMoved {
+		// Cancelling locked the conversation, which a move does first, so it is final now.
+		after, err := r.q.WithTx(savepoint).GetBooking(ctx, b.ID)
+		if err != nil {
+			return false, fmt.Errorf("get booking: %w", err)
+		}
+		if !after.StartsAt.Time.Equal(b.StartsAt.Time) {
+			return false, nil
+		}
 	}
 	if err := savepoint.Commit(ctx); err != nil {
-		return fmt.Errorf("release savepoint: %w", err)
+		return false, fmt.Errorf("release savepoint: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }

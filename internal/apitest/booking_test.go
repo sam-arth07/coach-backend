@@ -3,6 +3,7 @@ package apitest
 import (
 	"context"
 	"fmt"
+	"maps"
 	"net/http"
 	"slices"
 	"strings"
@@ -322,6 +323,133 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 		t.Errorf("past = %+v", got)
 	}
 	a.book(a.newLearner("Meera"), c, slot)
+}
+
+func TestCoachTakesADayOffAndCancelsItsSessions(t *testing.T) {
+	a := newAPI(t)
+	c, other := a.newBookableCoach(), a.newBookableCoach()
+	ravi, meera := a.newLearner("Ravi"), a.newLearner("Meera")
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dayOf := func(ms int64) string { return time.UnixMilli(ms).In(kolkata).Format(time.DateOnly) }
+	// A day that has all its times left.
+	day := time.Now().In(kolkata).AddDate(0, 0, 2).Format(time.DateOnly)
+	var on, off []int64
+	for _, slot := range a.slots(c) {
+		if dayOf(slot) == day {
+			on = append(on, slot)
+		} else {
+			off = append(off, slot)
+		}
+	}
+	first, second := a.book(ravi, c, on[0]), a.book(meera, c, on[1])
+	kept, elsewhere := a.book(ravi, c, off[len(off)-1]), a.book(ravi, other, on[2])
+
+	path := "/me/days-off/" + day
+	for i, want := range []int{2, 0} { // the second is a retry, which must not send a second message
+		var got booking.DayOff
+		a.do(c, "PUT", path, obj{"reason": "I'm unwell"}, http.StatusOK, &got)
+		if got.CancelledSessions != want {
+			t.Errorf("call %d cancelled %d sessions, want %d", i+1, got.CancelledSessions, want)
+		}
+	}
+	status := func(u *user, id string) string {
+		var b booking.Booking
+		a.do(u, "GET", "/bookings/"+id, nil, http.StatusOK, &b)
+		return b.Status
+	}
+	if got := []string{status(ravi, first.ID), status(meera, second.ID), status(ravi, kept.ID), status(ravi, elsewhere.ID)}; !slices.Equal(got, []string{"CANCELLED", "CANCELLED", "CONFIRMED", "CONFIRMED"}) {
+		t.Errorf("status = %q", got)
+	}
+	if texts := a.messages(meera, second.ThreadID); len(texts) != 3 || !strings.HasSuffix(texts[2], "\nI'm unwell") {
+		t.Errorf("messages = %q", texts)
+	}
+	if slices.ContainsFunc(a.slots(c), func(ms int64) bool { return dayOf(ms) == day }) {
+		t.Error("the day can still be booked")
+	}
+	var hours booking.Hours
+	a.do(c, "GET", "/me/booking-hours", nil, http.StatusOK, &hours)
+	if !slices.Equal(hours.DaysOff, []string{day}) {
+		t.Errorf("days off = %q", hours.DaysOff)
+	}
+
+	for _, bad := range []string{"tomorrow", "2020-01-01", "2199-01-01"} {
+		a.do(c, "PUT", "/me/days-off/"+bad, nil, http.StatusUnprocessableEntity, nil)
+	}
+	a.do(ravi, "PUT", path, nil, http.StatusForbidden, nil)
+	a.do(a.newCoach(), "PUT", path, nil, http.StatusNotFound, nil)
+}
+
+func TestNobodyGetsASessionOnADayTakenOffAtTheSameMoment(t *testing.T) {
+	a := newAPI(t)
+	c := a.newBookableCoach()
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	perDay := map[string][]int64{}
+	for _, slot := range a.slots(c) {
+		day := time.UnixMilli(slot).In(kolkata).Format(time.DateOnly)
+		perDay[day] = append(perDay[day], slot)
+	}
+	learners := []*user{a.newLearner("Ravi"), a.newLearner("Meera"), a.newLearner("Zoya")}
+	mover := a.newLearner("Asha")
+	last := slices.Max(slices.Collect(maps.Keys(perDay)))
+	moving := a.book(mover, c, perDay[last][0])
+	for i := range 8 {
+		day := time.Now().In(kolkata).AddDate(0, 0, 2+i).Format(time.DateOnly)
+		var wg sync.WaitGroup
+		for j, learner := range learners {
+			wg.Go(func() { a.request(learner, "POST", "/bookings", bookingBody(c, perDay[day][j])) })
+		}
+		wg.Go(func() {
+			a.request(mover, "POST", "/bookings/"+moving.ID+"/move", obj{"startsAtEpochMs": perDay[day][3]})
+		})
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		a.do(c, "PUT", "/me/days-off/"+day, nil, http.StatusOK, nil)
+		wg.Wait()
+		for _, b := range a.bookings(c, "coach", "upcoming") {
+			if time.UnixMilli(b.StartsAtEpochMs).In(kolkata).Format(time.DateOnly) == day {
+				t.Fatalf("round %d: %+v is on the day off", i, b)
+			}
+		}
+	}
+}
+
+func TestDayOffLeavesASessionThatIsMovedAwayAtTheSameMoment(t *testing.T) {
+	a := newAPI(t)
+	c, learner := a.newBookableCoach(), a.newLearner("Ravi")
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	slots := a.slots(c)
+	to := slots[len(slots)-1]
+	for i := range 8 {
+		day := time.Now().In(kolkata).AddDate(0, 0, 2+i).Format(time.DateOnly)
+		from := slots[slices.IndexFunc(slots, func(ms int64) bool {
+			return time.UnixMilli(ms).In(kolkata).Format(time.DateOnly) == day
+		})]
+		b := a.book(learner, c, from)
+		var moved int
+		var wg sync.WaitGroup
+		wg.Go(func() {
+			moved = a.request(learner, "POST", "/bookings/"+b.ID+"/move", obj{"startsAtEpochMs": to}).Code
+		})
+		time.Sleep(time.Duration(i) * time.Millisecond)
+		a.do(c, "PUT", "/me/days-off/"+day, nil, http.StatusOK, nil)
+		wg.Wait()
+		var after booking.Booking
+		a.do(learner, "GET", "/bookings/"+b.ID, nil, http.StatusOK, &after)
+		if (moved == http.StatusOK) != (after.Status == "CONFIRMED") {
+			t.Fatalf("round %d: moving gave %d, but the session is %+v", i, moved, after)
+		}
+		if after.Status == "CONFIRMED" {
+			a.do(learner, "POST", "/bookings/"+b.ID+"/cancel", nil, http.StatusOK, nil)
+		}
+	}
 }
 
 func TestLearnerMovesASession(t *testing.T) {
