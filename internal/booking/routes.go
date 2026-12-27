@@ -18,6 +18,7 @@ func (h *Handler) RegisterRoutes(r chi.Router) {
 		r.Put("/me/days-off/{day}", h.putDayOff)
 		r.Get("/coaches/{id}/free-time-alert", h.getAlert)
 		r.Put("/coaches/{id}/free-time-alert", h.putAlert)
+		r.Get("/coaches/{id}/suggested-slots", h.getSuggestedSlots)
 		r.Get("/me/bookings", h.list)
 		r.Get("/me/earnings", h.getEarnings)
 		r.Get("/me/progress", h.getProgress)

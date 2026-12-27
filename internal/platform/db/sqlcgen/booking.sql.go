@@ -901,6 +901,40 @@ func (q *Queries) ListEarlierSummaries(ctx context.Context, arg ListEarlierSumma
 	return items, nil
 }
 
+const listSuggestedTimes = `-- name: ListSuggestedTimes :many
+SELECT DISTINCT m.suggested_starts_at::timestamptz AS starts_at
+FROM threads t JOIN messages m ON m.thread_id = t.id
+WHERE t.coach_user_id = $1 AND t.coachee_user_id = $2 AND m.sender_is_coach AND m.suggested_starts_at > $3::timestamptz
+ORDER BY starts_at
+`
+
+type ListSuggestedTimesParams struct {
+	CoachUserID   uuid.UUID          `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID          `json:"coachee_user_id"`
+	FromTime      pgtype.Timestamptz `json:"from_time"`
+}
+
+// What the coach suggested to this learner in their chat. internal/messaging owns the tables.
+func (q *Queries) ListSuggestedTimes(ctx context.Context, arg ListSuggestedTimesParams) ([]pgtype.Timestamptz, error) {
+	rows, err := q.db.Query(ctx, listSuggestedTimes, arg.CoachUserID, arg.CoacheeUserID, arg.FromTime)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.Timestamptz
+	for rows.Next() {
+		var starts_at pgtype.Timestamptz
+		if err := rows.Scan(&starts_at); err != nil {
+			return nil, err
+		}
+		items = append(items, starts_at)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listTakenTimes = `-- name: ListTakenTimes :many
 SELECT starts_at, ends_at FROM bookings
 WHERE coach_user_id = $1 AND status = 'CONFIRMED' AND ends_at > $2 AND starts_at < $3

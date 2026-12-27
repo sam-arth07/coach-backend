@@ -170,6 +170,8 @@ type schedule struct {
 	price        int32
 	slots        []time.Time
 	closed       []time.Time // would be free if the coach hadn't closed them
+	daysOff      []string
+	busy         []interval // sessions and times that the coach closed
 }
 
 // getSchedule returns nil when the coach can't be booked: no hours, or a
@@ -225,31 +227,34 @@ func (r *Repository) getSchedule(ctx context.Context, coachID uuid.UUID, moving 
 	if moving != nil {
 		slots = slices.DeleteFunc(slots, moving.start.Equal)
 	}
-	open, closed, err := r.withoutClosed(ctx, coachID, slots, length)
+	closedTimes, err := r.closedTimes(ctx, coachID)
 	if err != nil {
 		return nil, err
 	}
-	return &schedule{
-		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession, slots: open, closed: closed,
-	}, nil
-}
-
-func (r *Repository) withoutClosed(ctx context.Context, coachID uuid.UUID, slots []time.Time, length time.Duration) (open, closed []time.Time, err error) {
-	rows, err := r.q.ListClosedTimes(ctx, sqlcgen.ListClosedTimesParams{CoachUserID: coachID, FromTime: timestamp(time.Now())})
-	if err != nil {
-		return nil, nil, fmt.Errorf("list closed times: %w", err)
+	s := &schedule{
+		loc: loc, length: length, deliveryMode: *coach.DeliveryMode, price: *coach.PricePerSession,
+		daysOff: hours.DaysOff, busy: slices.Concat(taken, closedTimes),
 	}
 	for _, start := range slots {
-		slot := interval{start, start.Add(length)}
-		if slices.ContainsFunc(rows, func(row sqlcgen.ListClosedTimesRow) bool {
-			return slot.overlaps(interval{row.StartsAt.Time, row.EndsAt.Time})
-		}) {
-			closed = append(closed, start)
+		if slices.ContainsFunc(closedTimes, interval{start, start.Add(length)}.overlaps) {
+			s.closed = append(s.closed, start)
 		} else {
-			open = append(open, start)
+			s.slots = append(s.slots, start)
 		}
 	}
-	return open, closed, nil
+	return s, nil
+}
+
+func (r *Repository) closedTimes(ctx context.Context, coachID uuid.UUID) ([]interval, error) {
+	rows, err := r.q.ListClosedTimes(ctx, sqlcgen.ListClosedTimesParams{CoachUserID: coachID, FromTime: timestamp(time.Now())})
+	if err != nil {
+		return nil, fmt.Errorf("list closed times: %w", err)
+	}
+	closed := make([]interval, len(rows))
+	for i, row := range rows {
+		closed[i] = interval{row.StartsAt.Time, row.EndsAt.Time}
+	}
+	return closed, nil
 }
 
 // Times lists a coach's own times that aren't booked, closed ones included.
@@ -394,17 +399,52 @@ func (r *Repository) freeSlots(ctx context.Context, coachID uuid.UUID, moving *i
 	return out, nil
 }
 
-// SuggestionText implements messaging.Calendar. It doesn't hold the time: until
-// this learner books it, others can.
+// SuggestionText implements messaging.Calendar. The time can be outside the
+// coach's hours, and then only this learner can book it. It isn't held either way.
 func (r *Repository) SuggestionText(ctx context.Context, coachID uuid.UUID, startsAt time.Time) (string, error) {
 	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
 	if err != nil {
 		return "", err
 	}
-	if s == nil || !slices.ContainsFunc(s.slots, startsAt.Equal) {
+	if startsAt.UnixMilli()%suggestionStep.Milliseconds() != 0 {
+		return "", apierror.Validation("suggest a time on a full five minutes")
+	}
+	if s == nil || !s.canSuggest(startsAt) {
 		return "", errSlotTaken
 	}
 	return "How about " + sessionTime(startsAt, s.loc) + "?", nil
+}
+
+// SuggestedSlots lists the times the coach suggested to this learner that can still be booked.
+func (r *Repository) SuggestedSlots(ctx context.Context, coachID, coacheeID uuid.UUID) (Slots, error) {
+	out := Slots{StartsAtEpochMs: []int64{}}
+	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+	if err != nil || s == nil {
+		return out, err
+	}
+	minutes := int(s.length / time.Minute)
+	out.SessionMinutes = &minutes
+	times, err := r.suggestedTimes(ctx, s, coachID, coacheeID)
+	for _, t := range times {
+		out.StartsAtEpochMs = append(out.StartsAtEpochMs, t.UnixMilli())
+	}
+	return out, err
+}
+
+func (r *Repository) suggestedTimes(ctx context.Context, s *schedule, coachID, coacheeID uuid.UUID) ([]time.Time, error) {
+	rows, err := r.q.ListSuggestedTimes(ctx, sqlcgen.ListSuggestedTimesParams{
+		CoachUserID: coachID, CoacheeUserID: coacheeID, FromTime: timestamp(time.Now()),
+	})
+	if err != nil {
+		return nil, fmt.Errorf("list suggested times: %w", err)
+	}
+	var times []time.Time
+	for _, row := range rows {
+		if s.canSuggest(row.Time) {
+			times = append(times, row.Time)
+		}
+	}
+	return times, nil
 }
 
 // request is a coachee booking a session. DeliveryMode may be empty when
@@ -442,7 +482,9 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		b, err := r.Get(ctx, id)
 		return b, false, err
 	}
-	if s == nil || !slices.ContainsFunc(s.slots, req.startsAt.Equal) || daysAhead(req.startsAt, s.loc) >= bookingDays {
+	if ok, err := r.canBook(ctx, s, req); err != nil {
+		return sqlcgen.BookingDetail{}, false, err
+	} else if !ok {
 		return sqlcgen.BookingDetail{}, false, errSlotTaken
 	}
 	weekly := s.weeklyAfter(req.startsAt)
@@ -514,6 +556,19 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 	}
 	b, err = r.Get(ctx, id)
 	return b, created, err
+}
+
+// canBook reports whether the first session of the request is at a free time, or
+// at one that the coach suggested to this learner.
+func (r *Repository) canBook(ctx context.Context, s *schedule, req request) (bool, error) {
+	if s == nil {
+		return false, nil
+	}
+	if slices.ContainsFunc(s.slots, req.startsAt.Equal) {
+		return daysAhead(req.startsAt, s.loc) < bookingDays, nil
+	}
+	times, err := r.suggestedTimes(ctx, s, req.coachID, req.coacheeID)
+	return slices.ContainsFunc(times, req.startsAt.Equal), err
 }
 
 // lockOpenDays locks the coach's calendar and checks that they haven't taken one

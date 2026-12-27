@@ -315,7 +315,7 @@ type sendMessageRequest struct {
 	Text string `json:"text"`
 	// PhotoRef is one the caller got from POST /media/presign and uploaded.
 	PhotoRef *string `json:"photoRef"`
-	// SuggestedStartsAtEpochMs is a free time of the coach, who is the only one
+	// SuggestedStartsAtEpochMs is a time the coach can teach at, who is the only one
 	// to suggest any. The learner answers by booking it.
 	SuggestedStartsAtEpochMs *int64 `json:"suggestedStartsAtEpochMs"`
 	// RequestID is optional. A client that repeats a request with the same id
