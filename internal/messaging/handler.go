@@ -30,6 +30,9 @@ type Calendar interface {
 	// SuggestionText words a suggestion to meet at startsAt. It fails if that is
 	// not a free time of the coach.
 	SuggestionText(ctx context.Context, coachUserID uuid.UUID, startsAt time.Time) (string, error)
+	// WithdrawalText words taking that back. It fails if the learner can't book
+	// the suggestion any more, for example because they did.
+	WithdrawalText(ctx context.Context, coachUserID, coacheeUserID uuid.UUID, startsAt time.Time) (string, error)
 }
 
 func NewHandler(repo *Repository, authRepo *auth.Repository, refs storage.Refs, calendar Calendar) *Handler {
@@ -72,6 +75,10 @@ func (h *Handler) toQueryMessage(m sqlcgen.Message) QueryMessage {
 	if m.SuggestedStartsAt.Valid {
 		startsAt := m.SuggestedStartsAt.Time.UnixMilli()
 		msg.SuggestedStartsAtEpochMs = &startsAt
+	}
+	if m.WithdrawnStartsAt.Valid {
+		startsAt := m.WithdrawnStartsAt.Time.UnixMilli()
+		msg.WithdrawnStartsAtEpochMs = &startsAt
 	}
 	return msg
 }
@@ -310,7 +317,7 @@ func (h *Handler) hasReply(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]bool{"hasReply": has})
 }
 
-// sendMessageRequest holds a text, a photo or a suggested time.
+// sendMessageRequest holds a text, a photo, a suggested time or one that is taken back.
 type sendMessageRequest struct {
 	Text string `json:"text"`
 	// PhotoRef is one the caller got from POST /media/presign and uploaded.
@@ -318,6 +325,8 @@ type sendMessageRequest struct {
 	// SuggestedStartsAtEpochMs is a time the coach can teach at, who is the only one
 	// to suggest any. The learner answers by booking it.
 	SuggestedStartsAtEpochMs *int64 `json:"suggestedStartsAtEpochMs"`
+	// WithdrawnStartsAtEpochMs is a time the coach suggested and takes back.
+	WithdrawnStartsAtEpochMs *int64 `json:"withdrawnStartsAtEpochMs"`
 	// RequestID is optional. A client that repeats a request with the same id
 	// gets the message it already sent (200) and not a second one (201).
 	RequestID *uuid.UUID `json:"requestId"`
@@ -369,7 +378,7 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	body, err := h.messageBody(r.Context(), u.ID, isCoach, req)
+	body, err := h.messageBody(r.Context(), u.ID, thread, isCoach, req)
 	if err != nil {
 		apierror.Write(w, r, err)
 		return
@@ -387,16 +396,25 @@ func (h *Handler) sendMessage(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, status, h.toQueryMessage(msg))
 }
 
-func (h *Handler) messageBody(ctx context.Context, sender uuid.UUID, isCoach bool, req sendMessageRequest) (Body, error) {
+func (h *Handler) messageBody(ctx context.Context, sender uuid.UUID, thread sqlcgen.Thread, isCoach bool, req sendMessageRequest) (Body, error) {
 	text := strings.TrimSpace(req.Text)
 	photoKey, err := h.refs.ClaimOptional(sender, req.PhotoRef)
+	hasTime := req.SuggestedStartsAtEpochMs != nil || req.WithdrawnStartsAtEpochMs != nil
 	switch {
 	case err != nil:
 		return Body{}, err
-	case req.SuggestedStartsAtEpochMs != nil && (photoKey != nil || text != ""):
-		return Body{}, apierror.Validation("suggest a time in a message of its own")
+	case hasTime && (photoKey != nil || text != ""), req.SuggestedStartsAtEpochMs != nil && req.WithdrawnStartsAtEpochMs != nil:
+		return Body{}, apierror.Validation("suggest a time, or take it back, in a message of its own")
+	case hasTime && !isCoach:
+		return Body{}, apierror.Forbidden("only the coach suggests times, a learner books one")
 	case req.SuggestedStartsAtEpochMs != nil:
-		return h.suggestion(ctx, sender, isCoach, time.UnixMilli(*req.SuggestedStartsAtEpochMs))
+		startsAt := time.UnixMilli(*req.SuggestedStartsAtEpochMs)
+		text, err := h.calendar.SuggestionText(ctx, thread.CoachUserID, startsAt)
+		return SuggestionBody(startsAt, text), err
+	case req.WithdrawnStartsAtEpochMs != nil:
+		startsAt := time.UnixMilli(*req.WithdrawnStartsAtEpochMs)
+		text, err := h.calendar.WithdrawalText(ctx, thread.CoachUserID, thread.CoacheeUserID, startsAt)
+		return WithdrawalBody(startsAt, text), err
 	case photoKey != nil && text != "":
 		return Body{}, apierror.Validation("send a photo and a text as two messages")
 	case photoKey != nil:
@@ -406,17 +424,6 @@ func (h *Handler) messageBody(ctx context.Context, sender uuid.UUID, isCoach boo
 	default:
 		return TextBody(text), nil
 	}
-}
-
-func (h *Handler) suggestion(ctx context.Context, sender uuid.UUID, isCoach bool, startsAt time.Time) (Body, error) {
-	if !isCoach {
-		return Body{}, apierror.Forbidden("only the coach suggests times, a learner books one")
-	}
-	text, err := h.calendar.SuggestionText(ctx, sender, startsAt)
-	if err != nil {
-		return Body{}, err
-	}
-	return SuggestionBody(startsAt, text), nil
 }
 
 func optionalUUID(id *uuid.UUID) pgtype.UUID {

@@ -54,7 +54,7 @@ WHERE coach_user_id = $1 AND starts_at < sqlc.arg('to_time') AND ends_at > sqlc.
 DELETE FROM booking_closed_times WHERE coach_user_id = $1 AND ends_at < now();
 
 -- name: ListSuggestedTimes :many
--- What the coach suggested to this learner in their chat, unless they cancelled a session at that time since.
+-- What the coach suggested to this learner in their chat, unless they took it back or cancelled a session at that time since.
 -- internal/messaging owns the tables.
 SELECT DISTINCT m.suggested_starts_at::timestamptz AS starts_at
 FROM threads t JOIN messages m ON m.thread_id = t.id
@@ -62,6 +62,8 @@ WHERE t.coach_user_id = $1 AND t.coachee_user_id = $2 AND m.sender_is_coach AND 
   AND NOT EXISTS (SELECT 1 FROM bookings b
                   WHERE b.coach_user_id = t.coach_user_id AND b.coachee_user_id = t.coachee_user_id
                     AND b.starts_at = m.suggested_starts_at AND b.cancelled_by_coach AND b.updated_at > m.sent_at)
+  AND NOT EXISTS (SELECT 1 FROM messages w
+                  WHERE w.thread_id = m.thread_id AND w.withdrawn_starts_at = m.suggested_starts_at AND w.seq > m.seq)
 ORDER BY starts_at;
 
 -- name: GetBookingIDByRequestID :one

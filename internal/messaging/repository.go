@@ -260,6 +260,7 @@ type Body struct {
 	text        string
 	photoKey    *string
 	suggestedAt pgtype.Timestamptz
+	withdrawnAt pgtype.Timestamptz
 }
 
 func TextBody(text string) Body { return Body{text: text} }
@@ -272,6 +273,11 @@ func PhotoBody(key string) Body { return Body{text: "📷 Photo", photoKey: &key
 // the preview, the notification and apps that don't show suggestions.
 func SuggestionBody(startsAt time.Time, text string) Body {
 	return Body{text: text, suggestedAt: pgtype.Timestamptz{Time: startsAt, Valid: true}}
+}
+
+// WithdrawalBody takes back the suggestion to meet at startsAt.
+func WithdrawalBody(startsAt time.Time, text string) Body {
+	return Body{text: text, withdrawnAt: pgtype.Timestamptz{Time: startsAt, Valid: true}}
 }
 
 // SendMessage adds a message to an existing thread. senderIsCoach must already
@@ -364,6 +370,7 @@ func (r *Repository) appendMessage(ctx context.Context, tx pgx.Tx, threadID uuid
 		Text:              body.text,
 		PhotoKey:          body.photoKey,
 		SuggestedStartsAt: body.suggestedAt,
+		WithdrawnStartsAt: body.withdrawnAt,
 		RequestID:         requestID,
 	})
 	if errors.Is(err, pgx.ErrNoRows) {

@@ -43,6 +43,7 @@ var (
 		fmt.Sprintf("you can have up to %d sessions booked with this coach", maxUpcomingPerCoach))
 	errLaterSlotTaken = apierror.New(http.StatusConflict, "LATER_SLOT_TAKEN", "one of the later weeks is no longer free")
 	errStarted        = apierror.New(http.StatusConflict, "SESSION_STARTED", "this session has started and can't be cancelled")
+	errNotSuggested   = apierror.New(http.StatusConflict, "NOT_SUGGESTED", "this time was booked or taken back already")
 	errCannotMove     = apierror.New(http.StatusConflict, "SESSION_CHANGED",
 		"this session has started, or was cancelled or moved meanwhile")
 )
@@ -418,6 +419,25 @@ func (r *Repository) SuggestionText(ctx context.Context, coachID uuid.UUID, star
 		}
 	}
 	return "How about " + sessionTime(startsAt, s.loc) + "?", nil
+}
+
+// WithdrawalText implements messaging.Calendar.
+func (r *Repository) WithdrawalText(ctx context.Context, coachID, coacheeID uuid.UUID, startsAt time.Time) (string, error) {
+	s, err := r.getSchedule(ctx, coachID, nil, bookingDays)
+	if err != nil {
+		return "", err
+	}
+	if s == nil {
+		return "", errNotSuggested
+	}
+	times, err := r.suggestedTimes(ctx, s, coachID, coacheeID)
+	if err != nil {
+		return "", err
+	}
+	if !slices.ContainsFunc(times, startsAt.Equal) {
+		return "", errNotSuggested
+	}
+	return sessionTime(startsAt, s.loc) + " doesn't work for me after all.", nil
 }
 
 // SuggestedSlots lists the times the coach suggested to this learner that can still be booked.
