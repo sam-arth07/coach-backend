@@ -92,6 +92,8 @@ type Booking struct {
 	Address string `json:"address"`
 	// Paid is what the coach noted. Both sides see it.
 	Paid bool `json:"paid"`
+	// Prepaid is true if it used up one of the sessions the learner had paid for in advance.
+	Prepaid bool `json:"prepaid"`
 	// Summary is what the coach wrote for the learner after the session, "" if nothing.
 	Summary string `json:"summary"`
 }
@@ -136,7 +138,7 @@ func toBooking(b sqlcgen.BookingDetail, refs storage.Refs) Booking {
 		StartsAtEpochMs: b.StartsAt.Time.UnixMilli(), EndsAtEpochMs: b.EndsAt.Time.UnixMilli(),
 		DeliveryMode: b.DeliveryMode, Location: location, Price: int(b.Price), Note: b.Note,
 		Status: b.Status, CancelledByCoach: b.CancelledByCoach, Upcoming: b.Upcoming, AccountDeleted: b.AccountDeleted,
-		MeetingLink: b.MeetingLink, Address: b.Address, Paid: b.Paid, Summary: b.Summary,
+		MeetingLink: b.MeetingLink, Address: b.Address, Paid: b.Paid, Prepaid: b.Prepaid, Summary: b.Summary,
 	}
 }
 

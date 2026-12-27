@@ -527,7 +527,13 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 	if ok, err := r.canBook(ctx, s, req); err != nil {
 		return sqlcgen.BookingDetail{}, false, err
 	} else if !ok {
-		return sqlcgen.BookingDetail{}, false, errSlotTaken
+		// An earlier attempt may have finished since, and booked the time it was suggested.
+		if id, err := r.findByRequestID(ctx, r.q, req); err != nil || id == uuid.Nil {
+			return sqlcgen.BookingDetail{}, false, cmp.Or(err, error(errSlotTaken))
+		} else {
+			b, err := r.Get(ctx, id)
+			return b, false, err
+		}
 	}
 	weekly := s.weeklyAfter(req.startsAt)
 	for _, later := range req.later {
@@ -579,7 +585,8 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		if err := lockOpenDays(ctx, q, req.coachID, s.loc, append([]time.Time{req.startsAt}, req.later...)...); err != nil {
 			return err
 		}
-		id, err = insertBooking(ctx, q, req, s, mode, req.startsAt, req.requestID)
+		var paid prepaid
+		id, err = insertBooking(ctx, q, req, s, mode, req.startsAt, req.requestID, &paid)
 		if isOverlap(err) {
 			return errSlotTaken
 		}
@@ -587,7 +594,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 			return err
 		}
 		for _, later := range req.later {
-			if _, err := insertBooking(ctx, q, req, s, mode, later, nil); isOverlap(err) {
+			if _, err := insertBooking(ctx, q, req, s, mode, later, nil, &paid); isOverlap(err) {
 				return errLaterSlotTaken
 			} else if err != nil {
 				return err
@@ -595,7 +602,7 @@ func (r *Repository) Create(ctx context.Context, req request) (b sqlcgen.Booking
 		}
 		// From the coach's side, so the learner gets it as a message, and the
 		// conversation counts as answered in the coach's reply rate.
-		if err := r.inbox.AddCoachMessage(ctx, tx, req.coachID, req.coacheeID, "Session confirmed: "+when); err != nil {
+		if err := r.inbox.AddCoachMessage(ctx, tx, req.coachID, req.coacheeID, "Session confirmed: "+when+paid.text(1+len(req.later))); err != nil {
 			return fmt.Errorf("tell the coachee: %w", err)
 		}
 		return nil
@@ -644,11 +651,15 @@ func lockOpenDays(ctx context.Context, q *sqlcgen.Queries, coachID uuid.UUID, lo
 	return nil
 }
 
-func insertBooking(ctx context.Context, q *sqlcgen.Queries, req request, s *schedule, mode string, startsAt time.Time, requestID *uuid.UUID) (uuid.UUID, error) {
+func insertBooking(ctx context.Context, q *sqlcgen.Queries, req request, s *schedule, mode string, startsAt time.Time, requestID *uuid.UUID, paid *prepaid) (uuid.UUID, error) {
+	isPrepaid, err := paid.take(ctx, q, req)
+	if err != nil {
+		return uuid.Nil, err
+	}
 	id, err := q.InsertBooking(ctx, sqlcgen.InsertBookingParams{
 		CoachUserID: req.coachID, CoacheeUserID: req.coacheeID,
 		StartsAt: timestamp(startsAt), EndsAt: timestamp(startsAt.Add(s.length)),
-		DeliveryMode: mode, Price: s.price, Note: req.note, RequestID: optionalUUID(requestID),
+		DeliveryMode: mode, Price: s.price, Note: req.note, RequestID: optionalUUID(requestID), Prepaid: isPrepaid,
 	})
 	if err != nil {
 		return uuid.Nil, fmt.Errorf("insert booking: %w", err)
@@ -833,12 +844,17 @@ func (r *Repository) cancel(ctx context.Context, tx pgx.Tx, q *sqlcgen.Queries, 
 	if err := tell(ctx, tx, b.CoachUserID, b.CoacheeUserID, text); err != nil {
 		return fmt.Errorf("tell the other side: %w", err)
 	}
-	changed, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})
+	wasPrepaid, err := q.CancelBooking(ctx, sqlcgen.CancelBookingParams{ID: b.ID, ByCoach: byCoach})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return errStarted
+	}
 	if err != nil {
 		return fmt.Errorf("cancel booking: %w", err)
 	}
-	if changed == 0 {
-		return errStarted
+	if wasPrepaid {
+		if err := q.ReturnPrepaidSession(ctx, sqlcgen.ReturnPrepaidSessionParams{CoachUserID: b.CoachUserID, CoacheeUserID: b.CoacheeUserID}); err != nil {
+			return fmt.Errorf("return prepaid session: %w", err)
+		}
 	}
 	return r.notifier.SessionOff(ctx, tx, b)
 }
@@ -862,6 +878,9 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 	}
 	if err := q.DeleteFreeTimeAlertsOf(ctx, userID); err != nil {
 		return fmt.Errorf("delete free time alerts: %w", err)
+	}
+	if err := q.DeletePrepaidSessionsOf(ctx, userID); err != nil {
+		return fmt.Errorf("delete prepaid sessions: %w", err)
 	}
 	return nil
 }

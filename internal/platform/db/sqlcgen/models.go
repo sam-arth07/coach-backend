@@ -33,6 +33,7 @@ type Booking struct {
 	ReviewAskedAt    pgtype.Timestamptz `json:"review_asked_at"`
 	PaidAt           pgtype.Timestamptz `json:"paid_at"`
 	Summary          string             `json:"summary"`
+	Prepaid          bool               `json:"prepaid"`
 }
 
 type BookingClosedTime struct {
@@ -69,6 +70,7 @@ type BookingDetail struct {
 	Paid             bool               `json:"paid"`
 	Summary          string             `json:"summary"`
 	Address          string             `json:"address"`
+	Prepaid          bool               `json:"prepaid"`
 }
 
 type BookingHour struct {
@@ -186,6 +188,12 @@ type PracticeTask struct {
 	CreatedAt   pgtype.Timestamptz `json:"created_at"`
 	DoneAt      pgtype.Timestamptz `json:"done_at"`
 	CoachToldAt pgtype.Timestamptz `json:"coach_told_at"`
+}
+
+type PrepaidSession struct {
+	CoachUserID   uuid.UUID `json:"coach_user_id"`
+	CoacheeUserID uuid.UUID `json:"coachee_user_id"`
+	Sessions      int32     `json:"sessions"`
 }
 
 type PushDelivery struct {
