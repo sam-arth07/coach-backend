@@ -178,6 +178,24 @@ func (a *api) sessionTimes(c *user) booking.Times {
 	return got
 }
 
+func TestNextFreeTimesNameThePartsOfTheWeek(t *testing.T) {
+	a := newAPI(t)
+	a.newBookableCoach()
+	list := func(query string) (list []booking.NextFree) {
+		a.do(nil, "GET", "/coaches/next-free"+query, nil, http.StatusOK, &list)
+		return list
+	}
+	parts := list("?timeZone=Asia/Kolkata")[0].FreeAt
+	slices.Sort(parts)
+	if want := []string{"WEEKDAY_MORNING", "WEEKEND_MORNING"}; !slices.Equal(parts, want) {
+		t.Errorf("free at = %v, want %v", parts, want)
+	}
+	if got := list("")[0].FreeAt; got != nil {
+		t.Errorf("free at = %v without a time zone", got)
+	}
+	a.wantCode(nil, "GET", "/coaches/next-free?timeZone=Mars", nil, http.StatusUnprocessableEntity, "VALIDATION_ERROR")
+}
+
 func TestNextFreeTimeOfEachCoach(t *testing.T) {
 	a := newAPI(t)
 	c, other, learner := a.newBookableCoach(), a.newBookableCoach(), a.newLearner("Ravi")
