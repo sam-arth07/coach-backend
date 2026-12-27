@@ -55,7 +55,9 @@ func reminderID(b sqlcgen.BookingDetail) string {
 	return fmt.Sprintf("session-%s-%d", b.ID, b.StartsAt.Time.UnixMilli())
 }
 
-// SessionOff implements booking.Notifier.
+// SessionOff implements booking.Notifier. Someone who is deleting their account
+// has no devices left that it could reach; the app clears the reminders there
+// when the account's session ends.
 func (n *Notifier) SessionOff(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail) error {
 	for _, userID := range []uuid.UUID{b.CoachUserID, b.CoacheeUserID} {
 		m := push.Message{Unschedule: reminderID(b), TTL: time.Until(b.StartsAt.Time)}

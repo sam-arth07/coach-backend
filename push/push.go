@@ -56,7 +56,8 @@ type Message struct {
 	// Channel is the Android notification channel. The app must have created it.
 	// Empty uses the app's default.
 	Channel string `json:"channel,omitempty"`
-	// TTL is how long the notification is still worth showing. Default one day.
+	// TTL is how long the notification is still worth showing. Default one day,
+	// and FCM tries for at most four weeks.
 	TTL time.Duration `json:"-"`
 }
 

@@ -68,6 +68,9 @@ func NewFCM(serviceAccountJSON []byte) (*FCM, error) {
 
 type object = map[string]any
 
+// maxTTL is the longest FCM allows. It refuses a message with more.
+const maxTTL = 28 * 24 * time.Hour
+
 // fcmRequest doesn't say which platform the device is, because FCM picks the
 // "android" or the "apns" part itself.
 //
@@ -76,7 +79,7 @@ type object = map[string]any
 // last few: FCM collapses such messages, whatever collapse key they have, and
 // keeps up to 100 of these.
 func fcmRequest(deviceID string, m Message, ttl time.Duration, now time.Time) object {
-	seconds := max(int64(ttl/time.Second), 0)
+	seconds := int64(min(max(ttl, 0), maxTTL) / time.Second)
 
 	isSilent := m.Title == "" && m.Body == ""
 	androidData := map[string]string{}

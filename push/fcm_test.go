@@ -55,6 +55,17 @@ func TestFCMRequest(t *testing.T) {
 	}
 }
 
+func TestTTLStaysWithinWhatFCMAllows(t *testing.T) {
+	now := time.Unix(1000, 0)
+	message := fcmRequest("device", Message{Title: "Soon"}, 40*24*time.Hour, now)["message"].(object)
+	if ttl := message["android"].(object)["ttl"]; ttl != "2419200s" {
+		t.Errorf("android ttl = %v", ttl)
+	}
+	if expires := message["apns"].(object)["headers"].(object)["apns-expiration"]; expires != "2420200" {
+		t.Errorf("ios expiration = %v", expires)
+	}
+}
+
 func TestTakingBackAReminder(t *testing.T) {
 	// Goes through JSON, as Firebase sees it.
 	request := func(m Message) (androidData, headers, payload map[string]any) {
