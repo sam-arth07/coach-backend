@@ -324,6 +324,63 @@ func TestCancellingFreesTheTimeAndSaysWhy(t *testing.T) {
 	a.book(a.newLearner("Meera"), c, slot)
 }
 
+func TestCoachTakesADayOffAndCancelsItsSessions(t *testing.T) {
+	a := newAPI(t)
+	c, other := a.newBookableCoach(), a.newBookableCoach()
+	ravi, meera := a.newLearner("Ravi"), a.newLearner("Meera")
+	kolkata, err := time.LoadLocation("Asia/Kolkata")
+	if err != nil {
+		t.Fatal(err)
+	}
+	dayOf := func(ms int64) string { return time.UnixMilli(ms).In(kolkata).Format(time.DateOnly) }
+	// A day that has all its times left.
+	day := time.Now().In(kolkata).AddDate(0, 0, 2).Format(time.DateOnly)
+	var on, off []int64
+	for _, slot := range a.slots(c) {
+		if dayOf(slot) == day {
+			on = append(on, slot)
+		} else {
+			off = append(off, slot)
+		}
+	}
+	first, second := a.book(ravi, c, on[0]), a.book(meera, c, on[1])
+	kept, elsewhere := a.book(ravi, c, off[len(off)-1]), a.book(ravi, other, on[2])
+
+	path := "/me/days-off/" + day
+	for i, want := range []int{2, 0} { // the second is a retry, which must not send a second message
+		var got booking.DayOff
+		a.do(c, "PUT", path, obj{"reason": "I'm unwell"}, http.StatusOK, &got)
+		if got.CancelledSessions != want {
+			t.Errorf("call %d cancelled %d sessions, want %d", i+1, got.CancelledSessions, want)
+		}
+	}
+	status := func(u *user, id string) string {
+		var b booking.Booking
+		a.do(u, "GET", "/bookings/"+id, nil, http.StatusOK, &b)
+		return b.Status
+	}
+	if got := []string{status(ravi, first.ID), status(meera, second.ID), status(ravi, kept.ID), status(ravi, elsewhere.ID)}; !slices.Equal(got, []string{"CANCELLED", "CANCELLED", "CONFIRMED", "CONFIRMED"}) {
+		t.Errorf("status = %q", got)
+	}
+	if texts := a.messages(meera, second.ThreadID); len(texts) != 3 || !strings.HasSuffix(texts[2], "\nI'm unwell") {
+		t.Errorf("messages = %q", texts)
+	}
+	if slices.ContainsFunc(a.slots(c), func(ms int64) bool { return dayOf(ms) == day }) {
+		t.Error("the day can still be booked")
+	}
+	var hours booking.Hours
+	a.do(c, "GET", "/me/booking-hours", nil, http.StatusOK, &hours)
+	if !slices.Equal(hours.DaysOff, []string{day}) {
+		t.Errorf("days off = %q", hours.DaysOff)
+	}
+
+	for _, bad := range []string{"tomorrow", "2020-01-01", "2199-01-01"} {
+		a.do(c, "PUT", "/me/days-off/"+bad, nil, http.StatusUnprocessableEntity, nil)
+	}
+	a.do(ravi, "PUT", path, nil, http.StatusForbidden, nil)
+	a.do(a.newCoach(), "PUT", path, nil, http.StatusNotFound, nil)
+}
+
 func TestLearnerMovesASession(t *testing.T) {
 	a := newAPI(t)
 	c, learner := a.newBookableCoach(), a.newLearner("Ravi")

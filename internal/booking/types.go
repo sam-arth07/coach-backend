@@ -253,3 +253,8 @@ func validateDaysOff(h *Hours) error {
 	}
 	return nil
 }
+
+// DayOff says how many sessions a coach's new day off cancelled.
+type DayOff struct {
+	CancelledSessions int `json:"cancelledSessions"`
+}

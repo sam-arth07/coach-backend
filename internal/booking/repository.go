@@ -712,7 +712,7 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 		return fmt.Errorf("list bookings: %w", err)
 	}
 	for _, b := range bookings {
-		if err := r.cancelForDeletion(ctx, tx, b, b.CoachUserID == userID); err != nil {
+		if _, err := r.cancelIfAhead(ctx, tx, b, b.CoachUserID == userID, "This account was deleted."); err != nil {
 			return err
 		}
 	}
@@ -725,25 +725,26 @@ func (r *Repository) EraseUser(ctx context.Context, tx pgx.Tx, userID uuid.UUID)
 	return nil
 }
 
-// cancelForDeletion skips a booking that the other side has just cancelled. The
-// savepoint takes back the chat message about it.
-func (r *Repository) cancelForDeletion(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool) error {
+// cancelIfAhead cancels one of several bookings, and gives false for one that has
+// just started or was cancelled by the other side. The savepoint takes back the
+// chat message about that one.
+func (r *Repository) cancelIfAhead(ctx context.Context, tx pgx.Tx, b sqlcgen.BookingDetail, byCoach bool, reason string) (bool, error) {
 	savepoint, err := tx.Begin(ctx)
 	if err != nil {
-		return fmt.Errorf("begin savepoint: %w", err)
+		return false, fmt.Errorf("begin savepoint: %w", err)
 	}
 	defer savepoint.Rollback(ctx) // no-op once committed
-	err = r.cancel(ctx, savepoint, r.q.WithTx(savepoint), b, byCoach, "This account was deleted.")
+	err = r.cancel(ctx, savepoint, r.q.WithTx(savepoint), b, byCoach, reason)
 	if errors.Is(err, errStarted) {
-		return nil
+		return false, nil
 	}
 	if err != nil {
-		return err
+		return false, err
 	}
 	if err := savepoint.Commit(ctx); err != nil {
-		return fmt.Errorf("release savepoint: %w", err)
+		return false, fmt.Errorf("release savepoint: %w", err)
 	}
-	return nil
+	return true, nil
 }
 
 func timestamp(t time.Time) pgtype.Timestamptz { return pgtype.Timestamptz{Time: t, Valid: true} }
